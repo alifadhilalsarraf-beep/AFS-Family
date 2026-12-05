@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#12474a">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="manifest" href="manifest.json">
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon-192.png"><link rel="icon" id="fav" href="icon-192.png">
 <title>أرشيف العائلة</title>
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
 <style>
@@ -32,6 +32,8 @@ button.p{background:var(--pr);color:#fff;border-color:var(--pr)}button.s{backgro
 .ok{color:var(--ok)}.er{color:var(--er)}.bought{opacity:.7}.thumb{width:56px;height:56px;object-fit:cover;border-radius:8px}
 #toast{position:fixed;top:calc(10px + env(safe-area-inset-top));left:12px;right:12px;max-width:576px;margin:auto;background:var(--pr);color:#fff;padding:11px 14px;border-radius:12px;z-index:20;display:none}
 .hero{text-align:center;margin-top:12vh}.hero .st{font-size:54px}
+.logo{display:inline-block;width:40px;height:40px;border-radius:11px;object-fit:cover;flex:none}.logo svg{width:100%;height:100%;display:block}.logo.big{width:104px;height:104px;border-radius:26px;box-shadow:0 10px 26px #12474a55}
+.hero p{margin:8px 0}details summary{cursor:pointer;color:var(--pr);font-weight:700}.fl{display:flex;gap:6px}.fl button{flex:1}
 </style>
 </head>
 <body>
@@ -39,7 +41,7 @@ button.p{background:var(--pr);color:#fff;border-color:var(--pr)}button.s{backgro
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
 /* ===== إعدادات يضبطها المسؤول مرة واحدة (انظر SETUP.md) ===== */
-const CLIENT_ID='1033990097327-pf634mr827qegf59lu6sp6u1issudakp.apps.googleusercontent.com';
+const CLIENT_ID='PUT_YOUR_CLIENT_ID.apps.googleusercontent.com';
 const DEFAULT_FOLDER=''; // معرّف مجلد الأرشيف في Drive (أو يُدخل من الإعدادات)
 /* ================================================================ */
 const SC='https://www.googleapis.com/auth/drive openid email',FAM='AM_Family.json',MOB='_ArchiveManager-mobile.json';
@@ -47,23 +49,33 @@ const RX=/^(\p{L}{2})(\d{1,9})\s*-\s*([^-]+?)\s*-\s*([^-]+?)\s*-\s*(.+)$/u;
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const norm=s=>String(s||'').toLowerCase().replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/[\u064B-\u0652]/g,'').trim();
 const L=JSON.parse(localStorage.cfg||'{}'),saveL=()=>localStorage.cfg=JSON.stringify(L),folder=()=>L.folder||DEFAULT_FOLDER;
-const dt=t=>new Date(t).toLocaleString('ar-IQ-u-nu-latn',{dateStyle:'medium',timeStyle:'short'});
+const dt=t=>new Date(t).toLocaleString(L.lang==='en'?'en-GB':'ar-IQ-u-nu-latn',{dateStyle:'medium',timeStyle:'short'});
 const money=n=>(+n||0).toLocaleString('en-US');
 let tok='',tokExp=0,ap=null,me='',F=null,famId=null,docs=[],contacts=[],cc='964',tab='arc',sel='',q='',lim=60,cur=null,busy='';
+const CID=()=>L.cid||CLIENT_ID;
 function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t.h);t.h=setTimeout(()=>t.style.display='none',3500)}
 function sheet(h){const o=document.createElement('div');o.className='ov';o.innerHTML=`<div class="sh">${h}</div>`;o.onclick=e=>{if(e.target===o)close(o)};document.body.appendChild(o);return o}
 function close(o){if(cur&&cur.u&&o.querySelector('iframe,img'))URL.revokeObjectURL(cur.u);o.remove()}
 /* ---------- Google sign-in (الدخول بالجيميل) ---------- */
 function auth(silent){if(ap)return ap;ap=new Promise((ok,no)=>{if(!window.google)return no(new Error('تعذّر تحميل خدمة Google، تحقق من الإنترنت'));
- google.accounts.oauth2.initTokenClient({client_id:CLIENT_ID,scope:SC,login_hint:localStorage.em||undefined,
+ google.accounts.oauth2.initTokenClient({client_id:CID(),scope:SC,login_hint:localStorage.em||undefined,
   callback:r=>{if(!r.access_token)return no(new Error(r.error||'فشل الدخول'));tok=r.access_token;tokExp=Date.now()+(+r.expires_in||3600)*1e3;ok()},
-  error_callback:e=>no(new Error(e.type||'أُلغي الدخول'))}).requestAccessToken({prompt:silent?'':'select_account'})}).finally(()=>ap=null);return ap}
+  error_callback:e=>no(new Error(({popup_failed_to_open:'تعذّر فتح نافذة Google، اسمح بالنوافذ المنبثقة',popup_closed:'أُغلقت نافذة الدخول قبل الإكمال'})[e.type]||e.type||'أُلغي الدخول'))}).requestAccessToken({prompt:silent?'':'select_account'})}).finally(()=>ap=null);return ap}
 async function api(u,o={},n=0){if(Date.now()>tokExp-6e4)await auth(true);const r=await fetch(u,{...o,headers:{Authorization:'Bearer '+tok,...(o.headers||{})}});
  if(r.status===401&&n<1){tokExp=0;return api(u,o,n+1)}if(!r.ok)throw new Error('Drive '+r.status);return r}
 const D='https://www.googleapis.com/drive/v3/files';
 async function login(silent){await auth(silent);me=(await(await fetch('https://www.googleapis.com/oauth2/v3/userinfo',{headers:{Authorization:'Bearer '+tok}})).json()).email.toLowerCase();localStorage.em=me;await start()}
-function loginScreen(msg){$('#app').innerHTML=`<div class="hero"><div class="st">🗂️</div><h1>أرشيف العائلة</h1><p class="mu">الأرشيف والمشتريات والمواعيد في مكان واحد</p>
- <p class="er">${esc(msg||'')}</p><button class="p" id="gl" style="width:100%;padding:14px;margin-top:30px">الدخول بحساب Gmail</button><p class="mu">يُطلب الدخول مرة واحدة فقط، ثم يتجدد تلقائياً.</p></div>`;$('#gl').onclick=()=>login(false).catch(e=>loginScreen(e.message))}
+const LOGO=()=>`<svg viewBox="0 0 64 64"><defs><linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1f8a8d"/><stop offset="1" stop-color="#0b2f31"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#lg1)"/><path d="M11 25a4 4 0 0 1 4-4h11l4 5h19a4 4 0 0 1 4 4v18a4 4 0 0 1-4 4H15a4 4 0 0 1-4-4z" fill="#f5f0e4"/><path d="M11 32h42v16a4 4 0 0 1-4 4H15a4 4 0 0 1-4-4z" fill="#e6dac0"/><circle cx="47" cy="21" r="10" fill="#e8743b" stroke="#fff" stroke-width="2"/><path d="M42.5 21l3.2 3.2 5.6-6.4" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const brand=()=>(F&&F.brand)||L.brand||{},bname=()=>brand().name||'أرشيف العائلة';
+const logoHtml=(c='')=>{const b=brand();return b.logo?`<img class="logo ${c}" src="${b.logo}">`:`<span class="logo ${c}">${LOGO()}</span>`};
+function applyBrand(){const b=brand();if(F&&F.brand){L.brand=F.brand;saveL()}document.title=tr(bname());$('#fav').href=b.logo||('data:image/svg+xml,'+encodeURIComponent(LOGO()))}
+function loginScreen(msg){const cid=CID(),bad=cid.startsWith('PUT');curScreen=loginScreen;applyBrand();$('#app').innerHTML=`<div class="hero">${logoHtml('big')}<h1 translate="no" style="margin-top:14px">${esc(bname())}</h1><p class="mu">الأرشيف والمشتريات والمواعيد في مكان واحد</p>
+ <p class="er">${esc(msg||'')}</p>${bad?'<p class="er">لم يُضبط Client ID بعد. افتح «تفاصيل الربط» أدناه وألصقه.</p>':''}<button class="p" id="gl" style="width:100%;padding:14px;margin-top:24px">الدخول بحساب Gmail</button><p class="mu">يُطلب الدخول مرة واحدة فقط، ثم يتجدد تلقائياً.</p>
+ <button id="lg" translate="no">${L.lang==='en'?'عربي':'English'}</button>
+ <details class="card" style="text-align:start;margin-top:18px"><summary>تفاصيل الربط</summary><p class="mu">أضف هذا العنوان في Authorized JavaScript origins:</p><b dir="ltr" translate="no" style="word-break:break-all">${esc(location.origin)}</b>
+ <p class="mu">Client ID</p><input id="cid" dir="ltr" placeholder="xxxx.apps.googleusercontent.com" value="${esc(bad?'':cid)}"><button id="cs" style="width:100%">حفظ Client ID</button>
+ <p class="mu">إن ظهر الخطأ origin_mismatch فالعنوان أعلاه غير مضاف في Google Cloud، أو لم يمضِ وقت كافٍ على إضافته (حتى 5 دقائق).</p></details></div>`;
+ $('#gl').onclick=()=>login(false).catch(e=>loginScreen(e.message));$('#lg').onclick=setLang;$('#cs').onclick=()=>{L.cid=$('#cid').value.trim();saveL();loginScreen()}}
 /* ---------- الأرشيف ---------- */
 function parse(f){const b=f.name.replace(/\.[^.]+$/,''),m=b.match(RX);if(!m)return null;let d=m[5],date='',lg='',x;
  if(x=d.match(/\s*-\s*([A-Za-z]{2}(\+[A-Za-z]{2})*)$/)){lg=x[1];d=d.slice(0,x.index)}
@@ -80,7 +92,7 @@ const persons=()=>{const m={};docs.forEach(d=>{const k=norm(d.person);(m[k]??={n
 function arc(){const P=persons(),f=docs.filter(d=>(!sel||norm(d.person)===sel)&&(!q||norm([d.code,d.person,d.type,d.desc].join(' ')).includes(norm(q))));
  return`<div class="chips"><button class="${sel?'':'on'}" data-p="">الكل (${docs.length})</button>${P.map(p=>`<button class="${sel===norm(p.n)?'on':''}" data-p="${esc(norm(p.n))}">${esc(p.n)} · ${p.c}</button>`).join('')}</div>
  <input id="q" type="search" placeholder="بحث بالرمز أو النوع أو الوصف…" value="${esc(q)}">
- ${!folder()?'<div class="card">لم يُحدد مجلد الأرشيف بعد. افتح <b>الإعدادات</b> وألصق رابط المجلد.</div>':''}
+ ${!folder()?'<div class="card">لم يُحدد مجلد الأرشيف بعد.<br><button class="p" data-pick style="margin-top:8px;width:100%">اختيار المجلد من Drive</button></div>':''}
  ${f.slice(0,lim).map(d=>`<div class="card doc" data-d="${d.id}"><div class="row"><span class="code">${esc(d.code)}</span><span class="mu">${esc(d.ext.toUpperCase())}${d.date?' · '+esc(d.date):''}</span></div><b>${esc(d.desc)}</b><span class="tag">${esc(d.person)}</span> <span class="tag">${esc(d.type)}</span></div>`).join('')||(busy?'':'<p class="mu">لا توجد ملفات مطابقة.</p>')}
  ${f.length>lim?'<button id="more" style="width:100%">عرض المزيد</button>':''}`}
 function bindArc(){document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{sel=b.dataset.p;render()});const i=$('#q');if(i)i.oninput=e=>{q=e.target.value;lim=60;const p=e.target.selectionStart;render();const n=$('#q');n.focus();n.setSelectionRange(p,p)};
@@ -108,22 +120,22 @@ async function famLoad(){if(!folder())return;if(!famId){const r=await(await api(
  if(famId)F=await(await api(D+'/'+famId+'?alt=media')).json();else{F={members:[{email:me,name:me.split('@')[0],admin:true}],todos:[],appts:[],notes:[]};
   const b='fb',meta=JSON.stringify({name:FAM,parents:[folder()],mimeType:'application/json'});
   famId=(await(await api('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+b},body:`--${b}\r\nContent-Type: application/json\r\n\r\n${meta}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(F)}\r\n--${b}--`})).json()).id}}
-async function mut(fn,msg){try{await famLoad();fn(F);if(msg)F.notes=[...(F.notes||[]),{id:Date.now()+me,t:Date.now(),by:me,text:msg}].slice(-80);
+async function mut(fn,msg){try{await famLoad();fn(F);if(msg)F.notes=[...(F.notes||[]),{id:Date.now()+me,t:Date.now(),by:me,k:msg[0],a:msg.slice(1)}].slice(-80);
   await api('https://www.googleapis.com/upload/drive/v3/files/'+famId+'?uploadType=media',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(F)});render()}catch(e){toast('تعذّر الحفظ: '+e.message)}}
 const mem=()=>(F&&F.members||[]).find(m=>m.email===me),adm=()=>!!(mem()&&mem().admin),nm=e=>((F.members||[]).find(m=>m.email===e)||{name:e}).name;
 const uid=()=>Math.random().toString(36).slice(2,10);
-const gate=()=>!folder()?'<div class="card">حدّد مجلد الأرشيف من الإعدادات أولاً.</div>':!F?'<p class="mu">جارٍ التحميل…</p>':!mem()?'<div class="card">حسابك غير مضاف إلى المجموعة. اطلب من المسؤول إضافة بريدك: <b>'+esc(me)+'</b></div>':'';
+const gate=()=>!folder()?'<div class="card">لم يُحدد مجلد الأرشيف بعد.<br><button class="p" data-pick style="margin-top:8px;width:100%">اختيار المجلد من Drive</button></div>':!F?'<p class="mu">جارٍ التحميل…</p>':!mem()?'<div class="card">حسابك غير مضاف إلى المجموعة. اطلب من المسؤول إضافة بريدك: <b>'+esc(me)+'</b></div>':'';
 /* ---------- المشتريات ---------- */
 function todo(){const g=gate();if(g)return g;const T=[...(F.todos||[])].sort((a,b)=>(a.status==='bought')-(b.status==='bought')||b.at-a.at);
  return`<button class="p" id="nt" style="width:100%;margin-bottom:10px">＋ إضافة غرض</button>${T.map(t=>`<div class="card ${t.status==='bought'?'bought':''}"><div class="row" style="align-items:flex-start">${t.img?`<img class="thumb" src="${t.img}" data-i="${t.id}">`:''}<div style="flex:1"><b>${esc(t.title)}</b>${t.qty>1?' × '+t.qty:''}<div class="mu">أضافه ${esc(nm(t.by))} · ${dt(t.at)}</div>${t.note?`<div class="mu">${esc(t.note)}</div>`:''}
  <div class="mu">${t.status==='bought'?`<span class="ok">✓ اشتراه ${esc(nm(t.boughtBy))} بسعر ${money(t.price)}</span> · المتوقع ${money(t.est)}`:'السعر المتوقع: '+money(t.est)}</div></div></div>
  <div class="row" style="margin-top:8px">${t.status==='bought'?(adm()?`<button data-u="${t.id}">إلغاء الشراء</button>`:'<span></span>'):`<button class="p" data-b="${t.id}">تأكيد الشراء</button>`}${adm()||t.by===me?`<button class="e" data-x="${t.id}">حذف</button>`:''}</div></div>`).join('')||'<p class="mu">لا توجد أغراض.</p>'}`}
-const shrink=f=>new Promise(r=>{const i=new Image;i.onload=()=>{const k=Math.min(1,640/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*k;c.height=i.height*k;c.getContext('2d').drawImage(i,0,0,c.width,c.height);r(c.toDataURL('image/jpeg',.6))};i.src=URL.createObjectURL(f)});
+const shrink=(f,mx=640,ty='image/jpeg')=>new Promise(r=>{const i=new Image;i.onload=()=>{const k=Math.min(1,mx/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*k;c.height=i.height*k;c.getContext('2d').drawImage(i,0,0,c.width,c.height);r(c.toDataURL(ty,.6))};i.src=URL.createObjectURL(f)});
 function bindTodo(){const nt=$('#nt');if(!nt)return;nt.onclick=()=>{let img='';const o=sheet(`<h2>غرض جديد</h2><input id="a" placeholder="الغرض"><input id="b" inputmode="numeric" placeholder="الكمية" value="1"><input id="c" inputmode="decimal" placeholder="السعر المتوقع"><input id="d" placeholder="ملاحظة (اختياري)"><input id="f" type="file" accept="image/*"><button class="p" id="s" style="width:100%">حفظ وإشعار الجميع</button>`);
   o.querySelector('#f').onchange=async e=>{if(e.target.files[0])img=await shrink(e.target.files[0])};
-  o.querySelector('#s').onclick=()=>{const title=o.querySelector('#a').value.trim();if(!title)return toast('اكتب اسم الغرض');const t={id:uid(),title,qty:+o.querySelector('#b').value||1,est:+o.querySelector('#c').value||0,note:o.querySelector('#d').value.trim(),img,by:me,at:Date.now(),status:'open'};close(o);mut(d=>d.todos.push(t),`${nm(me)} أضاف «${title}» (المتوقع ${money(t.est)})`)}};
+  o.querySelector('#s').onclick=()=>{const title=o.querySelector('#a').value.trim();if(!title)return toast('اكتب اسم الغرض');const t={id:uid(),title,qty:+o.querySelector('#b').value||1,est:+o.querySelector('#c').value||0,note:o.querySelector('#d').value.trim(),img,by:me,at:Date.now(),status:'open'};close(o);mut(d=>d.todos.push(t),['add',nm(me),title,money(t.est)])}};
  document.querySelectorAll('[data-b]').forEach(b=>b.onclick=()=>{const t=F.todos.find(x=>x.id===b.dataset.b),o=sheet(`<h2>تأكيد شراء «${esc(t.title)}»</h2><input id="p" inputmode="decimal" placeholder="السعر الفعلي" value="${t.est||''}"><button class="p" id="s" style="width:100%">تم الشراء</button>`);
-  o.querySelector('#s').onclick=()=>{const p=+o.querySelector('#p').value;if(!(p>=0))return;close(o);mut(d=>Object.assign(d.todos.find(x=>x.id===t.id),{status:'bought',price:p,boughtBy:me,boughtAt:Date.now()}),`${nm(me)} اشترى «${t.title}» بسعر ${money(p)}`)}});
+  o.querySelector('#s').onclick=()=>{const p=+o.querySelector('#p').value;if(!(p>=0))return;close(o);mut(d=>Object.assign(d.todos.find(x=>x.id===t.id),{status:'bought',price:p,boughtBy:me,boughtAt:Date.now()}),['buy',nm(me),t.title,money(p)])}});
  document.querySelectorAll('[data-u]').forEach(b=>b.onclick=()=>mut(d=>Object.assign(d.todos.find(x=>x.id===b.dataset.u),{status:'open',price:null})));
  document.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{if(confirm('حذف هذا الغرض؟'))mut(d=>d.todos=d.todos.filter(x=>x.id!==b.dataset.x))});
  document.querySelectorAll('[data-i]').forEach(i=>i.onclick=()=>sheet(`<img src="${i.src}">`))}
@@ -131,44 +143,75 @@ function bindTodo(){const nt=$('#nt');if(!nt)return;nt.onclick=()=>{let img='';c
 const ST={pending:['بانتظار الرد',''],ok:['مؤكد ✓','ok'],no:['مرفوض / ملغى','er']};
 function appts(){const g=gate();if(g)return g;const A=(F.appts||[]).filter(a=>a.a===me||a.b===me||adm()).sort((a,b)=>a.when<b.when?-1:1);
  return`<button class="p" id="na" style="width:100%;margin-bottom:10px">＋ حجز موعد</button>${A.map(a=>{const mine=a.st==='pending'&&a.turn===me,other=a.a===me?a.b:a.a;return`<div class="card"><div class="row"><b>${dt(a.when)}</b><span class="${ST[a.st][1]}">${ST[a.st][0]}</span></div>
- <div class="mu">${esc(nm(a.a))} ⇢ ${esc(nm(a.b))}</div><div>${esc(a.reason)}</div>${(a.log||[]).length>1?`<div class="mu">${a.log.map(l=>esc(nm(l.by))+': '+({req:'طلب',counter:'اقترح '+dt(l.when),ok:'قبل',no:'رفض'})[l.act]).join(' ← ')}</div>`:''}
+ <div class="mu">${esc(nm(a.a))} ⇢ ${esc(nm(a.b))}</div><div>${esc(a.reason)}</div>${(a.log||[]).length>1?`<div class="mu">${a.log.map(l=>esc(nm(l.by))+': '+({req:['طلب','requested'],counter:['اقترح','proposed '+dt(l.when)],ok:['قبل','accepted'],no:['رفض','declined']})[l.act][L.lang==='en'?1:0]).join(' ← ')}</div>`:''}
  ${mine?`<div class="row" style="margin-top:8px"><button class="p" data-k="ok:${a.id}">قبول</button><button data-k="counter:${a.id}">موعد آخر</button><button class="e" data-k="no:${a.id}">رفض</button></div>`:a.st==='pending'&&a.a===me?`<div class="row" style="margin-top:8px"><span class="mu">بانتظار ${esc(nm(other))}</span><button class="e" data-k="no:${a.id}">إلغاء</button></div>`:''}</div>`}).join('')||'<p class="mu">لا توجد مواعيد.</p>'}`}
 function bindAppts(){const na=$('#na');if(!na)return;na.onclick=()=>{const o=sheet(`<h2>حجز موعد</h2><select id="w">${F.members.filter(m=>m.email!==me).map(m=>`<option value="${m.email}">${esc(m.name)}</option>`).join('')}</select><input id="t" type="datetime-local"><textarea id="r" rows="2" placeholder="سبب الحجز"></textarea><button class="p" id="s" style="width:100%">إرسال الطلب</button>`);
   o.querySelector('#s').onclick=()=>{const w=o.querySelector('#w').value,t=o.querySelector('#t').value,r=o.querySelector('#r').value.trim();if(!w||!t||!r)return toast('أكمل الحقول');const when=new Date(t).getTime();close(o);
-   mut(d=>d.appts.push({id:uid(),a:me,b:w,when,reason:r,st:'pending',turn:w,log:[{by:me,act:'req',when,at:Date.now()}]}),`${nm(me)} طلب موعداً مع ${nm(w)}: ${r}`)}};
+   mut(d=>d.appts.push({id:uid(),a:me,b:w,when,reason:r,st:'pending',turn:w,log:[{by:me,act:'req',when,at:Date.now()}]}),['req',nm(me),nm(w),r])}};
  document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{const[k,id]=b.dataset.k.split(':'),a=F.appts.find(x=>x.id===id);
   const go=(when)=>mut(d=>{const x=d.appts.find(y=>y.id===id),other=x.a===me?x.b:x.a;x.log.push({by:me,act:k,when:when||x.when,at:Date.now()});
-   if(k==='ok')x.st='ok';else if(k==='no')x.st='no';else{x.when=when;x.turn=other}},k==='ok'?`${nm(me)} قبل الموعد`:k==='no'?`${nm(me)} رفض/ألغى موعداً`:`${nm(me)} اقترح موعداً آخر`);
+   if(k==='ok')x.st='ok';else if(k==='no')x.st='no';else{x.when=when;x.turn=other}},[k,nm(me)]);
   if(k==='counter'){const o=sheet(`<h2>اقتراح موعد آخر</h2><input id="t" type="datetime-local"><button class="p" id="s" style="width:100%">إرسال الاقتراح</button>`);o.querySelector('#s').onclick=()=>{const t=o.querySelector('#t').value;if(!t)return;close(o);go(new Date(t).getTime())}}else go()})}
 /* ---------- الإعدادات ---------- */
-function settings(){const idOf=s=>(s.match(/folders\/([\w-]+)/)||s.match(/id=([\w-]+)/)||[0,s.trim()])[1];
- return`<div class="card"><div class="mu">الحساب</div><b>${esc(me)}</b> ${adm()?'<span class="tag">مسؤول</span>':''}<button id="so" style="width:100%;margin-top:8px">تسجيل الخروج</button></div>
- <div class="card"><b>مجلد الأرشيف في Drive</b><input id="fo" placeholder="ألصق رابط المجلد أو معرّفه" value="${esc(folder())}"><button class="p" id="fs" style="width:100%">حفظ وتحديث</button></div>
+function pickFolder(){const st=[],o=sheet('<p class="mu">جارٍ التحميل…</p>');let top='root';const pick=(id,n)=>{L.folder=id;L.folderName=n;saveL();famId=null;F=null;docs=[];close(o);start()};
+ const draw=async()=>{const c=st.length?st[st.length-1].id:top,box=o.querySelector('.sh'),nmv={};
+  try{const qs=c==='shared'?"sharedWithMe=true and mimeType='application/vnd.google-apps.folder' and trashed=false":`'${c}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`;
+   const r=(await(await api(D+'?pageSize=300&orderBy=name&supportsAllDrives=true&includeItemsFromAllDrives=true&fields=files(id,name)&q='+encodeURIComponent(qs))).json()).files;r.forEach(f=>nmv[f.id]=f.name);
+   box.innerHTML=`<h2>اختر مجلد الأرشيف</h2><div class="fl"><button class="${top==='root'?'p':''}" data-top="root">Drive الخاص بي</button><button class="${top==='shared'?'p':''}" data-top="shared">تمت مشاركته معي</button></div>
+   <p class="mu" translate="no">${st.map(x=>esc(x.n)).join(' › ')}</p>${st.length?'<div class="fl"><button id="up">⬆ رجوع</button><button class="s" id="ch">اختيار هذا المجلد</button></div>':''}
+   <div style="margin-top:8px">${r.map(f=>`<div class="card row"><span class="doc" data-o="${f.id}" style="flex:1">📁 <span translate="no">${esc(f.name)}</span></span><button data-s="${f.id}">اختيار</button></div>`).join('')||'<p class="mu">لا توجد مجلدات هنا.</p>'}</div>`;
+   box.querySelectorAll('[data-top]').forEach(b=>b.onclick=()=>{top=b.dataset.top;st.length=0;draw()});
+   box.querySelectorAll('[data-o]').forEach(b=>b.onclick=()=>{st.push({id:b.dataset.o,n:nmv[b.dataset.o]});draw()});
+   box.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>pick(b.dataset.s,nmv[b.dataset.s]));
+   if(st.length){box.querySelector('#up').onclick=()=>{st.pop();draw()};box.querySelector('#ch').onclick=()=>pick(c,st[st.length-1].n)}
+  }catch(e){box.innerHTML='<p class="er">'+esc(e.message)+'</p>'}};draw()}
+function settings(){const b=brand();
+ return`<div class="card"><div class="mu">الحساب</div><b translate="no">${esc(me)}</b> ${adm()?'<span class="tag">مسؤول</span>':''}<button id="so" style="width:100%;margin-top:8px">تسجيل الخروج</button></div>
+ <div class="card"><b>اللغة</b><div class="fl" style="margin-top:6px"><button id="l1" class="${L.lang==='ar'?'p':''}" translate="no">العربية</button><button id="l2" class="${L.lang==='en'?'p':''}" translate="no">English</button></div></div>
+ <div class="card"><b>مجلد الأرشيف في Drive</b><p class="mu" translate="no">📁 ${esc(L.folderName||'')}</p><button class="p" id="fp" style="width:100%">${folder()?'تغيير المجلد':'اختيار المجلد من Drive'}</button></div>
+ ${adm()?`<div class="card"><b>الاسم والشعار</b><div class="row" style="justify-content:flex-start;gap:12px;margin:8px 0">${logoHtml()}<span class="mu">الشعار الحالي</span></div><input id="bn" placeholder="اسم التطبيق" value="${esc(b.name||'')}"><input id="bf" type="file" accept="image/*"><div class="fl"><button class="p" id="bs">حفظ</button><button id="br">الشعار الافتراضي</button></div></div>`:''}
  <div class="card"><b>الإشعارات</b><p class="mu">تصل الإشعارات أثناء فتح التطبيق (فحص كل نصف دقيقة).</p><button id="nf" style="width:100%">تفعيل إشعارات الجهاز</button></div>
- ${adm()?`<div class="card"><b>أفراد المجموعة (حتى 10)</b>${F.members.map(m=>`<div class="row" style="padding:6px 0"><span>${esc(m.name)}<br><span class="mu">${esc(m.email)}</span></span><span>${m.admin?'<span class="tag">مسؤول</span>':`<button data-ad="${m.email}">ترقية</button>`} ${m.email!==me?`<button class="e" data-rm="${m.email}">حذف</button>`:''}</span></div>`).join('')}
+ ${adm()?`<div class="card"><b>أفراد المجموعة (حتى 10)</b>${F.members.map(m=>`<div class="row" style="padding:6px 0"><span translate="no">${esc(m.name)}<br><span class="mu">${esc(m.email)}</span></span><span>${m.admin?'<span class="tag">مسؤول</span>':`<button data-ad="${m.email}">ترقية</button>`} ${m.email!==me?`<button class="e" data-rm="${m.email}">حذف</button>`:''}</span></div>`).join('')}
  <input id="me" type="email" placeholder="بريد Gmail للفرد" autocapitalize="none"><input id="mn" placeholder="الاسم"><button class="p" id="ma" style="width:100%">إضافة فرد</button><p class="mu">تذكّر مشاركة مجلد الأرشيف في Drive مع هذا البريد أيضاً.</p></div>`:''}
- <button style="width:100%" id="rf">تحديث الأرشيف الآن</button>`+'<span id="idf" hidden></span>'}
-function bindSet(){const idOf=s=>(s.match(/folders\/([\w-]+)/)||s.match(/id=([\w-]+)/)||[0,s.trim()])[1];
- $('#so').onclick=()=>{localStorage.removeItem('em');tok='';google.accounts.id&&google.accounts.id.disableAutoSelect();location.reload()};
- $('#fs').onclick=()=>{L.folder=idOf($('#fo').value);saveL();famId=null;F=null;docs=[];start()};$('#rf').onclick=scan;
+ <button style="width:100%" id="rf">تحديث الأرشيف الآن</button>`}
+function bindSet(){$('#so').onclick=()=>{localStorage.removeItem('em');tok='';location.reload()};$('#fp').onclick=pickFolder;$('#rf').onclick=scan;
+ $('#l1').onclick=()=>{L.lang='ar';saveL();applyLang();render()};$('#l2').onclick=()=>{L.lang='en';saveL();applyLang();render()};
  $('#nf').onclick=async()=>{if(!window.Notification)return toast('غير مدعوم. على الآيفون ثبّت التطبيق على الشاشة الرئيسية أولاً');toast((await Notification.requestPermission())==='granted'?'تم التفعيل':'لم يُسمح')};
+ if($('#bs')){let lg;$('#bf').onchange=async e=>{if(e.target.files[0])lg=await shrink(e.target.files[0],192,'image/png')};
+  $('#bs').onclick=async()=>{const n=$('#bn').value.trim();await mut(d=>{d.brand={...(d.brand||{}),name:n};if(lg)d.brand.logo=lg});applyBrand()};
+  $('#br').onclick=async()=>{await mut(d=>{d.brand={name:(d.brand||{}).name||''}});L.brand=F.brand;saveL();applyBrand()}}
  if($('#ma'))$('#ma').onclick=()=>{const e=$('#me').value.trim().toLowerCase(),n=$('#mn').value.trim()||e.split('@')[0];if(!/^\S+@\S+$/.test(e))return toast('بريد غير صحيح');if(F.members.length>=10)return toast('الحد الأقصى 10');if(F.members.some(m=>m.email===e))return toast('موجود مسبقاً');mut(d=>d.members.push({email:e,name:n}))};
  document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>confirm('حذف الفرد؟')&&mut(d=>d.members=d.members.filter(m=>m.email!==b.dataset.rm)));
  document.querySelectorAll('[data-ad]').forEach(b=>b.onclick=()=>mut(d=>d.members.find(m=>m.email===b.dataset.ad).admin=true))}
 /* ---------- الهيكل والإشعارات ---------- */
 const TABS=[['arc','🗂️','الأرشيف'],['todo','🛒','المشتريات'],['ap','📅','المواعيد'],['set','⚙️','الإعدادات']];
 const unseen=()=>((F&&F.notes)||[]).filter(n=>n.by!==me&&n.t>(+localStorage.seen||0));
-function render(){if(!me)return;const un=unseen().length;
- $('#app').innerHTML=`<header><h1>أرشيف العائلة</h1><button id="bl">🔔${un?' '+un:''}</button></header>${busy?`<p class="mu">${busy}</p>`:''}<div id="v">${{arc,todo,ap:appts,set:settings}[tab]()}</div><div class="tabs">${TABS.map(([k,i,n])=>`<button data-t="${k}" class="${k===tab?'on':''}"><i>${i}</i>${n}</button>`).join('')}</div>`;
- document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t;render()});$('#bl').onclick=()=>{const N=[...((F&&F.notes)||[])].reverse().slice(0,30);sheet(`<h2>الإشعارات</h2>${N.map(n=>`<div class="card"><div>${esc(n.text)}</div><div class="mu">${dt(n.t)}</div></div>`).join('')||'<p class="mu">لا شيء جديد.</p>'}`);localStorage.seen=Date.now();setTimeout(render,50)};
+const NOTE={add:['{0} أضاف «{1}» (المتوقع {2})','{0} added “{1}” (expected {2})'],buy:['{0} اشترى «{1}» بسعر {2}','{0} bought “{1}” for {2}'],req:['{0} طلب موعداً مع {1}: {2}','{0} requested an appointment with {1}: {2}'],ok:['{0} قبل الموعد','{0} accepted the appointment'],no:['{0} رفض/ألغى موعداً','{0} declined/cancelled an appointment'],counter:['{0} اقترح موعداً آخر','{0} proposed another time']};
+const nt=n=>n.k&&NOTE[n.k]?NOTE[n.k][L.lang==='en'?1:0].replace(/\{(\d)\}/g,(_,i)=>(n.a||[])[i]??''):n.text||'';
+function render(){if(!me)return;curScreen=render;applyBrand();const un=unseen().length;
+ $('#app').innerHTML=`<header><div class="row" style="gap:10px;justify-content:flex-start">${logoHtml()}<h1 translate="no">${esc(bname())}</h1></div><div><button id="lg" translate="no">${L.lang==='en'?'عربي':'EN'}</button> <button id="bl">🔔${un?' '+un:''}</button></div></header>${busy?`<p class="mu">${busy}</p>`:''}<div id="v">${{arc,todo,ap:appts,set:settings}[tab]()}</div><div class="tabs">${TABS.map(([k,i,n])=>`<button data-t="${k}" class="${k===tab?'on':''}"><i>${i}</i>${n}</button>`).join('')}</div>`;
+ document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t;render()});document.querySelectorAll('[data-pick]').forEach(b=>b.onclick=pickFolder);$('#lg').onclick=setLang;
+ $('#bl').onclick=()=>{const N=[...((F&&F.notes)||[])].reverse().slice(0,30);sheet(`<h2>الإشعارات</h2>${N.map(n=>`<div class="card"><div>${esc(nt(n))}</div><div class="mu">${dt(n.t)}</div></div>`).join('')||'<p class="mu">لا شيء جديد.</p>'}`);localStorage.seen=Date.now();setTimeout(render,50)};
  ({arc:bindArc,todo:bindTodo,ap:bindAppts,set:bindSet}[tab]||(()=>{}))()}
 async function poll(){if(!me||document.hidden||!folder())return;const before=new Set(unseen().map(n=>n.id));try{await famLoad()}catch{return}
- const fresh=unseen().filter(n=>!before.has(n.id));if(fresh.length){toast(fresh[fresh.length-1].text);if(window.Notification&&Notification.permission==='granted'&&navigator.serviceWorker)navigator.serviceWorker.ready.then(r=>fresh.slice(-3).forEach(n=>r.showNotification('أرشيف العائلة',{body:n.text,icon:'icon-192.png',tag:n.id})))}
+ const fresh=unseen().filter(n=>!before.has(n.id));if(fresh.length){toast(nt(fresh[fresh.length-1]));if(window.Notification&&Notification.permission==='granted'&&navigator.serviceWorker)navigator.serviceWorker.ready.then(r=>fresh.slice(-3).forEach(n=>r.showNotification('أرشيف العائلة',{body:nt(n),icon:'icon-192.png',tag:n.id})))}
  if(tab!=='set'&&!document.querySelector('.ov')&&!document.activeElement.matches('input,textarea,select'))render()}
-async function start(){render();if(folder()){await Promise.all([scan(),famLoad().then(render).catch(e=>toast('تعذّر تحميل بيانات العائلة: '+e.message))])}}
+async function start(){if(!folder()){try{const r=(await(await api(D+'?fields=files(id,parents)&q='+encodeURIComponent(`name='${FAM}' and trashed=false`))).json()).files[0];if(r&&r.parents){L.folder=r.parents[0];L.folderName=(await(await api(D+'/'+L.folder+'?fields=name')).json()).name;saveL()}}catch{}}
+ render();if(folder()){await Promise.all([scan(),famLoad().then(render).catch(e=>toast('تعذّر تحميل بيانات العائلة: '+e.message))])}}
 setInterval(poll,3e4);document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});
+/* ---------- اللغة (عربي / English) ---------- */
+L.lang=L.lang||((navigator.language||'ar').toLowerCase().startsWith('ar')?'ar':'en');let curScreen=null;
+const EN={"أرشيف العائلة": "Family Archive", "الأرشيف والمشتريات والمواعيد في مكان واحد": "Archive, shopping and appointments in one place", "الدخول بحساب Gmail": "Sign in with Gmail", "يُطلب الدخول مرة واحدة فقط، ثم يتجدد تلقائياً.": "You sign in once; it then renews automatically.", "تفاصيل الربط": "Connection details", "أضف هذا العنوان في Authorized JavaScript origins:": "Add this address to Authorized JavaScript origins:", "حفظ Client ID": "Save Client ID", "لم يُضبط Client ID بعد. افتح «تفاصيل الربط» أدناه وألصقه.": "Client ID is not set yet. Open “Connection details” below and paste it.", "إن ظهر الخطأ origin_mismatch فالعنوان أعلاه غير مضاف في Google Cloud، أو لم يمضِ وقت كافٍ على إضافته (حتى 5 دقائق).": "If you see origin_mismatch, the address above is not added in Google Cloud, or not enough time has passed since adding it (up to 5 minutes).", "تعذّر تحميل خدمة Google، تحقق من الإنترنت": "Could not load Google. Check your connection", "فشل الدخول": "Sign-in failed", "أُلغي الدخول": "Sign-in cancelled", "انتهت الجلسة، اضغط للدخول": "Session ended, tap to sign in", "تعذّر فتح نافذة Google، اسمح بالنوافذ المنبثقة": "Could not open the Google window; allow pop-ups", "أُغلقت نافذة الدخول قبل الإكمال": "The sign-in window was closed before finishing", "جارٍ قراءة الأرشيف…": "Reading the archive…", "بحث بالرمز أو النوع أو الوصف…": "Search by code, type or description…", "عرض المزيد": "Show more", "لا توجد ملفات مطابقة.": "No matching files.", "لم يُحدد مجلد الأرشيف بعد.": "No archive folder selected yet.", "اختيار المجلد من Drive": "Choose the folder from Drive", "جارٍ التحميل…": "Loading…", "لا توجد معاينة لهذا النوع.": "No preview for this type.", "مشاركة": "Share", "إرسال لشخص": "Send to someone", "فتح / تنزيل": "Open / Download", "تعذّرت المشاركة": "Sharing failed", "المتصفح لا يدعم مشاركة الملف مباشرة، استخدم «إرسال لشخص»": "This browser cannot share the file directly; use “Send to someone”", "— اختر المستلم —": "— Choose recipient —", "أو بريد آخر": "Or another email", "رسالة (اختياري)": "Message (optional)", "إرسال بالبريد (يصله إشعار من Drive)": "Send by email (Drive notifies them)", "واتساب (رابط الملف)": "WhatsApp (file link)", "أدخل البريد أو اختر مستلماً": "Enter an email or choose a recipient", "حسابك غير مضاف إلى المجموعة. اطلب من المسؤول إضافة بريدك:": "Your account is not in the group. Ask the admin to add your email:", "＋ إضافة غرض": "＋ Add item", "تأكيد الشراء": "Confirm purchase", "إلغاء الشراء": "Undo purchase", "حذف": "Delete", "لا توجد أغراض.": "No items.", "غرض جديد": "New item", "الغرض": "Item", "الكمية": "Quantity", "السعر المتوقع": "Expected price", "ملاحظة (اختياري)": "Note (optional)", "حفظ وإشعار الجميع": "Save and notify everyone", "اكتب اسم الغرض": "Enter the item name", "السعر الفعلي": "Actual price", "تم الشراء": "Purchased", "حذف هذا الغرض؟": "Delete this item?", "بانتظار الرد": "Awaiting reply", "مؤكد ✓": "Confirmed ✓", "مرفوض / ملغى": "Declined / cancelled", "＋ حجز موعد": "＋ Book appointment", "قبول": "Accept", "موعد آخر": "Other time", "رفض": "Decline", "إلغاء": "Cancel", "لا توجد مواعيد.": "No appointments.", "حجز موعد": "Book appointment", "سبب الحجز": "Reason for booking", "إرسال الطلب": "Send request", "أكمل الحقول": "Fill in all fields", "اقتراح موعد آخر": "Propose another time", "إرسال الاقتراح": "Send proposal", "الحساب": "Account", "مسؤول": "Admin", "تسجيل الخروج": "Sign out", "اللغة": "Language", "مجلد الأرشيف في Drive": "Archive folder in Drive", "تغيير المجلد": "Change folder", "الاسم والشعار": "Name and logo", "الشعار الحالي": "Current logo", "اسم التطبيق": "App name", "حفظ": "Save", "الشعار الافتراضي": "Default logo", "الإشعارات": "Notifications", "تصل الإشعارات أثناء فتح التطبيق (فحص كل نصف دقيقة).": "Notifications arrive while the app is open (checked every 30 seconds).", "تفعيل إشعارات الجهاز": "Enable device notifications", "غير مدعوم. على الآيفون ثبّت التطبيق على الشاشة الرئيسية أولاً": "Not supported. On iPhone, add the app to the Home Screen first", "تم التفعيل": "Enabled", "لم يُسمح": "Not allowed", "أفراد المجموعة (حتى 10)": "Group members (up to 10)", "ترقية": "Promote", "بريد Gmail للفرد": "Member’s Gmail address", "الاسم": "Name", "إضافة فرد": "Add member", "تذكّر مشاركة مجلد الأرشيف في Drive مع هذا البريد أيضاً.": "Remember to also share the archive folder in Drive with this email.", "بريد غير صحيح": "Invalid email", "الحد الأقصى 10": "Maximum is 10", "موجود مسبقاً": "Already exists", "حذف الفرد؟": "Remove this member?", "تحديث الأرشيف الآن": "Refresh the archive now", "الأرشيف": "Archive", "المشتريات": "Shopping", "المواعيد": "Appointments", "الإعدادات": "Settings", "لا شيء جديد.": "Nothing new.", "اختر مجلد الأرشيف": "Choose the archive folder", "Drive الخاص بي": "My Drive", "تمت مشاركته معي": "Shared with me", "⬆ رجوع": "⬆ Back", "اختيار هذا المجلد": "Select this folder", "اختيار": "Select", "لا توجد مجلدات هنا.": "No folders here."},RE=[["^الكل \\((\\d+)\\)$", "All ($1)"], ["^أضافه (.+) · (.+)$", "Added by $1 · $2"], ["^✓ اشتراه (.+) بسعر (.+)$", "✓ Bought by $1 for $2"], ["^· المتوقع (.+)$", "· expected $1"], ["^السعر المتوقع: (.+)$", "Expected price: $1"], ["^تأكيد شراء «(.+)»$", "Confirm purchase of “$1”"], ["^بانتظار (.+)$", "Waiting for $1"], ["^إرسال: (.+)$", "Send: $1"], ["^تعذّرت قراءة الأرشيف: (.*)$", "Could not read the archive: $1"], ["^تعذّر الإرسال: (.*)$", "Could not send: $1"], ["^تم الإرسال إلى (.*)$", "Sent to $1"], ["^تعذّر الحفظ: (.*)$", "Could not save: $1"], ["^تعذّر تحميل بيانات العائلة: (.*)$", "Could not load family data: $1"]].map(([a,b])=>[new RegExp(a),b]);
+const tr=s=>{if(L.lang!=='en'||!/[\u0600-\u06FF]/.test(s))return s;const k=s.trim();if(EN[k])return s.replace(k,EN[k]);for(const[r,v]of RE)if(r.test(k))return s.replace(k,k.replace(r,v));return s};
+function trNode(n){if(n.nodeType===3){if(n.parentElement&&n.parentElement.closest('[translate=no]'))return;const v=tr(n.nodeValue);if(v!==n.nodeValue)n.nodeValue=v;return}if(n.nodeType!==1||n.closest('[translate=no]'))return;
+ [n,...n.querySelectorAll('[placeholder],[title]')].forEach(e=>['placeholder','title'].forEach(a=>{const p=e.getAttribute&&e.getAttribute(a);if(p){const v=tr(p);if(v!==p)e.setAttribute(a,v)}}));
+ const w=document.createTreeWalker(n,NodeFilter.SHOW_TEXT);let x;while(x=w.nextNode())trNode(x)}
+const _al=alert.bind(window),_cf=confirm.bind(window);window.alert=m=>_al(tr(m));window.confirm=m=>_cf(tr(m));
+function applyLang(){document.documentElement.lang=L.lang;document.documentElement.dir=L.lang==='en'?'ltr':'rtl';applyBrand();trNode(document.body)}
+function setLang(){L.lang=L.lang==='en'?'ar':'en';saveL();applyLang();curScreen&&curScreen()}
+new MutationObserver(ms=>{for(const m of ms){if(m.type==='characterData')trNode(m.target);else m.addedNodes.forEach(trNode)}}).observe(document.body,{childList:true,subtree:true,characterData:true});
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
-addEventListener('load',()=>{const go=()=>{if(!window.google)return setTimeout(go,300);localStorage.em?login(true).catch(e=>loginScreen('انتهت الجلسة، اضغط للدخول')):loginScreen()};go()});
+addEventListener('load',()=>{applyLang();const go=()=>{if(!window.google)return setTimeout(go,300);localStorage.em?login(true).catch(e=>loginScreen('انتهت الجلسة، اضغط للدخول')):loginScreen()};go()});
 </script>
 </body>
 </html>
