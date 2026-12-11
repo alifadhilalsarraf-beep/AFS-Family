@@ -1,8 +1,9 @@
-/* AFS Family v51 – Timesheet add-on (ts-plus.js)
+/* AFS Family v52 – Timesheet add-on (ts-plus.js)
    Archive and calculation of working hours, merged from "AFS Timesheet" (ts-v6) without approvals,
    requests, schedules or a separate server. Same engine: 8 h/day × 5 days + 30 min break, monthly target
    (default 160 h), overtime carried over month to month, shortfalls covered from the overtime balance,
    annual / compensatory / sick leave, German public holidays by state.
+   v52: leave/overtime shown as available today vs after future bookings, with a full breakdown.
    v51: entries before the settlement are kept and shown as a locked archive (not counted twice).
    v50: approval tied to the app's super admin (superAdm), notifications to the super admin / employee.
    v49: final settlement (balance as of a date, approved by the super admin, locks everything before it), leave-day value 8 h.
@@ -16,7 +17,7 @@
    v43: own bottom tab "التايم شيت", quick "register today" on the home banner, even icon sizes.
    Data: AM_Timesheet.json in the AFS Family data folder on Google Drive. */
 (()=>{'use strict';if(window.__afsTS)return;window.__afsTS=1;
-try{document.querySelector('meta[name=app-version]').setAttribute('content','v51')}catch(_){}
+try{document.querySelector('meta[name=app-version]').setAttribute('content','v52')}catch(_){}
 /* ================= utils ================= */
 const pad=n=>String(n).padStart(2,'0'),ymd=(y,m,d)=>y+'-'+pad(m)+'-'+pad(d);
 const s2d=s=>new Date(+s.slice(0,4),+s.slice(5,7)-1,+s.slice(8,10),12),d2s=d=>ymd(d.getFullYear(),d.getMonth()+1,d.getDate());
@@ -146,6 +147,12 @@ const bankNow=id=>{const k=wkOf(today());return balBefore(id,k)+weekStat(id,k).n
 function anniv(p,after){const md=p.renew||(p.hire?p.hire.slice(5):'');if(!md)return'';let y=+after.slice(0,4);for(let i=0;i<300;i++,y++){let d=y+'-'+md;if(md==='02-29'&&dim(y,2)<29)d=y+'-02-28';if(d>after)return d}return''}
 function accr(p){const T=today();if(!p||!(p.renew||p.hire)||!p.trackFrom||!(+p.alYear>0))return{n:0,next:p?anniv(p,T):''};let last=addD(tStart(p),-1),d,n=0,i=0;while((d=anniv(p,last))&&d<=T&&i++<200){if(p.renew||d>p.hire)n++;last=d}return{n,next:d||''}}
 const alLeft=id=>{const p=prof(id);if(!p)return 0;return r2((+p.al0||0)+accr(p).n*(+p.alYear||0)-usedKinds(id,'annual'))};
+/* annual leave: available today (taken up to today deducted) and booked from tomorrow on */
+const alBooked=id=>{const p=prof(id),T=today(),st=tStart(p)||'';return TS.leaves.filter(l=>l.emp===id).reduce((s,l)=>s+Object.entries(l.kinds||{}).filter(([d,v])=>v==='annual'&&d>T&&d>=st).length,0)};
+const alNow=id=>r2(alLeft(id)+alBooked(id));
+const compBooked=id=>compMin(id,d=>d>today());
+const bankToday=id=>bankNow(id)+compBooked(id);
+const alTxt=id=>{const b=alBooked(id);return iso(alNow(id))+(b?` <span class="mu" style="font-size:11px">(${X('بعد المحجوز ','after booked ')}${iso(alLeft(id))})</span>`:'')};
 const sickUsed=id=>{const p=prof(id),y=today().slice(0,4);return usedKinds(id,'sick',y)+(p&&p.trackFrom&&p.trackFrom.slice(0,4)===y?+p.sick0||0:0)};
 /* month view = all weeks that touch the month, each counted complete */
 function stat(id,m){const p=prof(id);if(!p||!p.trackFrom||m<p.trackFrom)return{pre:true,cr:0,req:0,full:0,diff:0,before:0,after:0,comp:0,cov:0,lost:0,n:{},weeks:[],ok:true};
@@ -217,22 +224,35 @@ function statCard(id,m){const s=stat(id,m),p=prof(id);if(s.pre){const A2=daysR(m
  ${s.full&&s.full!==s.req?`<div class="kv"><span>${X('مطلوب أسابيع الشهر كاملة','Full requirement of these weeks')}</span><b>${hm(s.full)}</b></div>`:''}
  ${s.cov?`<div class="kv"><span>${X('عُوِّض من الساعات المتراكمة','Covered from overtime')}</span><b class="wt">${hm(s.cov)}</b></div>`:''}${s.lost?`<div class="kv"><span>${X('خُصم بسبب أيام غير مغطاة','Lost to uncovered days')}</span><b class="er">${hm(-s.lost)}</b></div>`:''}
  <div class="kv"><span>${X('الرصيد المنقول (قبل أول أسبوع)','Carried in (before first week)')}</span><b class="${s.before<0?'er':'ok'}">${sg(s.before)}</b></div>${s.comp?`<div class="kv"><span>${X('إجازة تعويضية في هذا الشهر','Comp. leave this month')}</span><b class="wt">${hm(-s.comp)}</b></div>`:''}<div class="kv"><span>${X('الرصيد بعد الشهر','Balance after month')}</span><b class="${s.after<0?'er':'ok'}">${sg(s.after)}</b></div>
- <div class="kv"><span>${X('الإجازة السنوية المتبقية','Annual leave left')}</span><b>${iso(alLeft(id))} ${X('يوم','d')}</b></div><div class="kv"><span>${X('المرضية هذه السنة','Sick days this year')}</span><b>${sickUsed(id)}${p.sickMax?' / '+p.sickMax:''}</b></div>
+ <div class="kv"><span>${X('الإجازة السنوية المتبقية','Annual leave left')}</span><b>${alTxt(id)} ${X('يوم','d')}</b></div><div class="kv"><span>${X('المرضية هذه السنة','Sick days this year')}</span><b>${sickUsed(id)}${p.sickMax?' / '+p.sickMax:''}</b></div>
  <div class="mu" style="margin-top:6px">${Object.keys(s.n).filter(k=>s.n[k]).map(k=>kn(k)+' '+s.n[k]).join(' · ')}</div></div>`}
 function vCal(){if(!prof(who))return setupCard();
  const pb=pick?`<div class="card pbar"><div class="row"><b style="flex:1">${X('اختيار عدة أيام','Select several days')}: ${pick.size}</b><button id="pkX" class="ib" aria-label="cancel">✕</button></div><p class="mu">${X('اضغط على الأيام في التقويم لتحديدها ثم سجّلها بنفس التوقيت.','Tap days on the calendar, then log them with the same times.')}</p>
  <div class="g2 btn2"><button id="pkWk">${ic('\u2705')}<span>${X('أيام العمل حتى اليوم','Workdays up to today')}</span></button><button class="p" id="pkGo" ${pick.size?'':'disabled'}>${ic('\u23F1')}<span>${X('تسجيل المحدد','Log selected')}</span></button></div></div>`:'';
  return`${pb}<div class="card">${calGrid(ym,d=>{const x=dayInfo(who,d);return{cls:x.k+(pick&&pick.has(d)?' sel':'')+(x.a&&lawBad(who,d,x.a)?' lx':''),html:x.k==='arch'?(x.old?hm(x.old):(CELL[x.lk]||'🔒')):x.k==='work'||x.k==='short'?hm(x.min):x.k==='unpaid'?hm(-LVM(prof(who))):(CELL[x.k]||'')}})}${legend(['work','short','absent','annual','comp','unpaid','sick','hol','lx','arch'])}</div>
  ${canEdit(who)?`<div class="g3 btn3"><button class="p" id="tsTable">${ic('📝')}<span>${X('الشهر كجدول','Month table')}</span></button><button id="tsPick" class="${pick?'on':''}">${ic('☑️')}<span>${X('عدة أيام','Several days')}</span></button><button id="tsLv">${ic('🌴')}<span>${X('تسجيل إجازة','Record leave')}</span></button></div>`:''}${statCard(who,ym)}${weeksHtml(who,ym)}`}
+function lvBreak(id){const p=prof(id),S=p.settle,ac=accr(p),used=r2((+p.al0||0)+ac.n*(+p.alYear||0)-alNow(id)),bk=alBooked(id),cb=compBooked(id),T=today();
+ const fut=TS.leaves.filter(l=>l.emp===id&&l.list.some(d=>d>T)).map(l=>{const n={annual:0,comp:0,unpaid:0,sick:0};Object.entries(l.kinds||{}).forEach(([d,v])=>{if(d>T)n[v]++});return`<div class="mu">• ${rng(l.from,l.to)}: ${['annual','comp','unpaid','sick'].filter(k=>n[k]).map(k=>LVI[k]+' '+n[k]).join(' + ')}</div>`}).join('');
+ return`${S&&S.st==='pending'?`<div class="box wt">⏳ ${X('الحساب النهائي بانتظار اعتماد السوبر أدمن – الأرقام أدناه لم تتغير بعد ولن تتغير حتى الاعتماد.','The final settlement awaits super admin approval – the figures below are unchanged until it is approved.')}</div>`:''}
+ <details class="card inner" open><summary>${X('تفصيل الإجازة السنوية والساعات','Annual leave & hours breakdown')}</summary>
+ <div class="kv"><span>${S&&S.st==='ok'?X('من الحساب النهائي','From the final settlement')+' ('+dfull(S.d)+')':X('الرصيد الافتتاحي','Opening balance')}</span><b>${iso(+p.al0||0)}</b></div>
+ ${ac.n?`<div class="kv"><span>${X('تجديدات سنوية منذ البداية','Renewals since start')}</span><b>+${iso(ac.n*(+p.alYear||0))}</b></div>`:''}
+ <div class="kv"><span>${X('مأخوذة حتى اليوم','Taken up to today')}</span><b>${iso(used?'−'+used:0)}</b></div>
+ <div class="kv"><span><b>${X('المتوفرة حتى اليوم','Available today')}</b></span><b class="ok">${iso(alNow(id))}</b></div>
+ ${bk?`<div class="kv"><span>${X('محجوزة لاحقاً','Booked ahead')}</span><b class="wt">−${iso(bk)}</b></div><div class="kv"><span>${X('بعد الإجازات المحجوزة','After booked leave')}</span><b>${iso(alLeft(id))}</b></div>`:''}
+ <div class="kv"><span>${X('رصيد الساعات حتى اليوم','Hours balance today')}</span><b class="${bankToday(id)<0?'er':'ok'}">${sg(bankToday(id))}</b></div>
+ ${cb?`<div class="kv"><span>${X('ساعات محجوزة لإجازة تعويضية قادمة','Hours booked for upcoming comp. leave')}</span><b class="wt">−${hm(cb)}</b></div><div class="kv"><span>${X('بعد المحجوز','After booked')}</span><b>${sg(bankNow(id))}</b></div>`:''}
+ ${fut?`<div style="margin-top:6px"><b>${X('الإجازات القادمة المحجوزة','Upcoming booked leave')}</b>${fut}</div>`:''}</details>`}
 function vLv(){if(!prof(who))return setupCard();const L2=TS.leaves.filter(l=>l.emp===who).sort((a,b)=>a.from<b.from?1:-1),b=bankNow(who),p=prof(who);
- return`<div class="card"><div class="g3"><div class="kpi">${ic('🌴')}<b>${iso(alLeft(who))}</b><span>${X('السنوية المتبقية','Annual left')}</span></div><div class="kpi">${ic('⏱')}<b>${hm(b)}</b><span>${X('المتراكم','Overtime')}</span></div><div class="kpi">${ic('🤒')}<b>${sickUsed(who)}${p.sickMax?'/'+p.sickMax:''}</b><span>${X('المرضية','Sick')}</span></div></div>
+ return`<div class="card"><div class="g3"><div class="kpi">${ic('🌴')}<b>${iso(alNow(who))}</b><span>${X('السنوية المتبقية','Annual left')}</span></div><div class="kpi">${ic('⏱')}<b>${sg(bankToday(who))}</b><span>${X('المتراكم','Overtime')}</span></div><div class="kpi">${ic('🤒')}<b>${sickUsed(who)}${p.sickMax?'/'+p.sickMax:''}</b><span>${X('المرضية','Sick')}</span></div></div>
+ ${lvBreak(who)}
  <div class="mu" style="margin-top:8px">${X('ترتيب الاستقطاع','Deduction order')}: <b>${X(...DED[C().ded])}</b> · ${X('الإضافة السنوية القادمة','Next annual addition')}: <b>${(n=>n?dfull(n)+' (+'+p.alYear+')':'—')(accr(p).next)}</b></div>
  ${canEdit(who)?`<button class="p wide" id="tsLv" style="margin-top:10px">${ic('🌴')}${X('تسجيل إجازة','Record leave')}</button>`:''}</div>
  ${L2.map(l=>{const n={annual:0,comp:0,unpaid:0,sick:0};Object.values(l.kinds||{}).forEach(v=>n[v]++);return`<div class="card"><div class="row">${ic(LVI[l.type]||'🗓')}<b style="flex:1">${X(...(LTY[l.type]||LTY.regular))}</b><b>${rng(l.from,l.to)}</b></div>
  <div class="kv"><span>${l.list.length} ${X('يوم عمل','workdays')}</span><b>${['annual','comp','unpaid','sick'].filter(k=>n[k]).map(k=>`<span style="color:${KC[k]}">${LVI[k]} ${n[k]}</span>`).join(' + ')}</b></div>${l.note?`<div class="mu">${esc(l.note)}</div>`:''}
  ${canEdit(who)?`<button class="e wide" data-lvdel="${l.id}" style="margin-top:6px">${X('حذف الإجازة (يعيد الرصيد)','Delete leave (restores balance)')}</button>`:''}</div>`}).join('')||`<p class="mu">${X('لا توجد إجازات مسجلة.','No leave recorded.')}</p>`}`}
 function vRep(){if(!prof(who))return setupCard();let h=statCard(who,ym)+`<div class="g2 btn2"><button class="p" id="tsPdf">${ic('🖨')}<span>${X('التقرير الشهري PDF','Monthly report PDF')}</span></button><button id="tsWa">${ic('💬')}<span>${X('مشاركة','Share')}</span></button></div>`;
- if(adm()){const R=(F.members||[]).filter(m=>prof(m.email)).map(m=>({m,s:stat(m.email,ym)})).filter(r=>!r.s.pre);if(R.length>1)h+=`<div class="card"><b>${X('ملخص الجميع','Everyone')}</b><div class="tw"><table class="t"><tr><th>${X('الاسم','Name')}</th><th>${X('المحتسب','Credited')}</th><th>${X('المطلوب','Req.')}</th><th>${X('الفرق','Diff.')}</th><th>${X('الرصيد','Balance')}</th><th>${X('سنوية','Annual')}</th></tr>${R.map(({m,s})=>`<tr><td translate="no">${esc(m.name)}</td><td>${hm(s.cr)}</td><td>${hm(s.req)}</td><td class="${s.diff<0?'er':'ok'}">${sg(s.diff)}</td><td>${sg(s.after)}</td><td>${iso(alLeft(m.email))}</td></tr>`).join('')}</table></div></div>`}
+ if(adm()){const R=(F.members||[]).filter(m=>prof(m.email)).map(m=>({m,s:stat(m.email,ym)})).filter(r=>!r.s.pre);if(R.length>1)h+=`<div class="card"><b>${X('ملخص الجميع','Everyone')}</b><div class="tw"><table class="t"><tr><th>${X('الاسم','Name')}</th><th>${X('المحتسب','Credited')}</th><th>${X('المطلوب','Req.')}</th><th>${X('الفرق','Diff.')}</th><th>${X('الرصيد','Balance')}</th><th>${X('سنوية','Annual')}</th></tr>${R.map(({m,s})=>`<tr><td translate="no">${esc(m.name)}</td><td>${hm(s.cr)}</td><td>${hm(s.req)}</td><td class="${s.diff<0?'er':'ok'}">${sg(s.diff)}</td><td>${sg(s.after)}</td><td>${iso(alNow(m.email))}</td></tr>`).join('')}</table></div></div>`}
  return h}
 const calcNote=()=>X(`القاعدة: الساعات المطلوبة أسبوعياً ${C().weekly} ساعة (أو حسب الشخص) موزعة على 5 أيام = ${hm(C().weekly*12)} لكل يوم عمل. المطلوب الشهري = أيام الإثنين–الجمعة في الشهر × الحصة اليومية. الإجازة المغطاة والمرضية والعطل الرسمية تُحسب بالحصة اليومية، وغير المغطاة = 0. الفائض يتراكم ويُرحَّل، والنقص يُعوَّض من الرصيد أو يُرحَّل كمطلوب للأسابيع والأشهر التالية. الإغلاق ${C().close}، والجمعة ${C().closeF}. تنبيهات قانون ساعات العمل الألماني (ArbZG): 10 ساعات حداً أقصى يومياً، استراحة 30 دقيقة لأكثر من 6 ساعات و45 لأكثر من 9، و11 ساعة راحة بين يومي عمل.`,`Rule: ${C().weekly} required hours a week (or per person) spread over 5 days = ${hm(C().weekly*12)} per workday. Monthly target = Mon–Fri days of the month × daily share. Covered leave, sick days and public holidays count the daily share; uncovered = 0. Surplus carries over; shortfalls are covered from the balance or carried on to the next weeks and months. Closing ${C().close}, Friday ${C().closeF}. German Working Hours Act (ArbZG) checks: max 10 h a day, 30 min break above 6 h and 45 min above 9 h, 11 h rest between workdays.`);
 function vSim(){const p=prof(who);if(!SIM)SIM={a:'',b:'',bank:p?r2(bankNow(who)/60):16,al:p?alLeft(who):13,w:140,b2:42};
@@ -325,7 +345,7 @@ function report(){const p=prof(who),s=stat(who,ym);if(s.pre&&!daysR(mFirst(ym),m
  <div style="display:flex;justify-content:space-between;gap:10px;border-bottom:3px solid #12474a;padding-bottom:8px"><div><h1>${X('تقرير الدوام الشهري','Monthly timesheet report')}</h1><div style="font-size:16px;font-weight:700;margin-top:3px">${mtitle(ym)} · <span translate="no">${esc(nm(who))}</span></div></div><div class="sm" style="text-align:end"><b translate="no">${esc(typeof bname==='function'?bname():'AFS Family')}</b><br>${X('تاريخ الإصدار','Issued')}: ${new Date().toLocaleString(LOC(),{dateStyle:'medium',timeStyle:'short',hourCycle:'h23'})}</div></div>
  <div class="kpi"><div><b>${clean(hm(s.cr))}</b>${X('الساعات المحتسبة','Credited')}</div><div><b>${clean(hm(s.req))}</b>${X('المطلوب','Required')}</div><div><b>${clean(sg(s.diff))}</b>${X('الفرق','Difference')}</div></div>
  <table><tr><th>${X('الساعات المتراكمة أول الشهر','Overtime at month start')}</th><td class="num">${clean(sg(s.before))}</td><th>${X('الرصيد بعد الشهر','Balance after month')}</th><td class="num">${clean(sg(s.after))}</td></tr>
- <tr><th>${X('الإجازة السنوية المتبقية','Annual leave left')}</th><td class="num">${alLeft(who)}</td><th>${X('المرضية هذه السنة','Sick days this year')}</th><td class="num">${sickUsed(who)}${p.sickMax?' / '+p.sickMax:''}</td></tr>
+ <tr><th>${X('الإجازة السنوية المتبقية','Annual leave left')}</th><td class="num">${alNow(who)}${alBooked(who)?' ('+X('بعد المحجوز ','after booked ')+alLeft(who)+')':''}</td><th>${X('المرضية هذه السنة','Sick days this year')}</th><td class="num">${sickUsed(who)}${p.sickMax?' / '+p.sickMax:''}</td></tr>
  <tr><th>${X('النتيجة','Result')}</th><td colspan="3">${s.ok?X('تحقق المطلوب','Target reached'):X('لم يتحقق المطلوب','Target not reached')}${s.cov?' · '+X('عُوِّض من المتراكم ','covered from overtime ')+clean(hm(s.cov)):''}${s.comp?' · '+X('إجازة تعويضية ','comp. leave ')+clean(hm(s.comp)):''}</td></tr></table>
  <h3>${X('تفاصيل الأيام','Daily details')}</h3><table><thead><tr><th>${X('التاريخ','Date')}</th><th>${X('اليوم','Day')}</th><th>${X('الحالة','Status')}</th><th>${X('الحضور','In')}</th><th>${X('الانصراف','Out')}</th><th class="num">${X('الساعات','Hours')}</th><th>${X('ملاحظة قانونية','Legal note')}</th></tr></thead>
  <tbody>${rows.filter(({x})=>x.k!=='pre'&&(x.k!=='we'||x.a)).map(({d,x})=>`<tr><td dir="ltr" style="text-align:start">${d}</td><td>${wdl(d)}</td><td>${kn(x.k)}${x.h?' · '+esc(x.h):''}</td><td>${x.a?x.a.s:''}</td><td>${x.a?x.a.e:''}</td><td class="num">${x.min?clean(hm(x.min)):x.old?'🔒 '+clean(hm(x.old)):''}</td><td class="sm">${x.a?law(who,d,x.a).map(w=>w[1]).join(', '):''}</td></tr>`).join('')}</tbody>
@@ -333,7 +353,7 @@ function report(){const p=prof(who),s=stat(who,ym);if(s.pre&&!daysR(mFirst(ym),m
  <p class="sm">${Object.keys(s.n).filter(k=>s.n[k]).map(k=>kn(k)+': '+s.n[k]).join(' · ')}</p><p class="sm">${calcNote()}</p></div>`;
  document.body.appendChild(r);r.querySelector('#rx').onclick=()=>r.remove();const ot=document.title;
  r.querySelector('#rp').onclick=()=>{document.title=X('دوام ','Timesheet ')+nm(who)+' '+ym;const bk=()=>{document.title=ot;removeEventListener('afterprint',bk)};addEventListener('afterprint',bk);window.print()}}
-const repText=()=>{const s=stat(who,ym);return`⏱ ${X('الدوام','Timesheet')} – ${nm(who)} – ${mtitle(ym)}\n${X('المحتسب','Credited')}: ${clean(hm(s.cr))} / ${clean(hm(s.req))}\n${X('الفرق','Difference')}: ${clean(sg(s.diff))}\n${X('الرصيد بعد الشهر','Balance after month')}: ${clean(sg(s.after))}\n${X('الإجازة المتبقية','Annual left')}: ${alLeft(who)}`};
+const repText=()=>{const s=stat(who,ym);return`⏱ ${X('الدوام','Timesheet')} – ${nm(who)} – ${mtitle(ym)}\n${X('المحتسب','Credited')}: ${clean(hm(s.cr))} / ${clean(hm(s.req))}\n${X('الفرق','Difference')}: ${clean(sg(s.diff))}\n${X('الرصيد بعد الشهر','Balance after month')}: ${clean(sg(s.after))}\n${X('الإجازة المتبقية','Annual left')}: ${alNow(who)}`};
 /* ================= simulator ================= */
 function bSim(){const p=prof(who)||null;let P;const run=()=>{[SIM.a,SIM.b]=P.get();SIM.bank=nv($('#sb'))||0;SIM.al=nv($('#sa'))||0;SIM.w=nv($('#sw'))||0;SIM.b2=nv($('#s2'))||0;
   if(!SIM.a)$('#r1').innerHTML='';else{const ms=[...new Set(daysR(SIM.a,SIM.b).map(d=>d.slice(0,7)))];let chain=null,html='',A0=null;
@@ -357,7 +377,7 @@ function tsDraw(){const v=document.getElementById('tsx');if(!v)return;const st=v
  if(!TS){v.innerHTML=`<div class="tbar">${ic('⏱','lg2')}<b class="ttl" style="flex:1">${X('التايم شيت','Timesheet')}</b><button id="tsClose" class="ib">✕</button></div><div class="card">${tsErr?`<p class="er">${esc(tsErr)}</p><button class="p wide" id="tsRetry">${X('إعادة المحاولة','Try again')}</button>`:`<p class="mu">${X('جارٍ التحميل…','Loading…')}</p>`}</div>`;
   v.querySelector('#tsClose').onclick=closeTS;const rt=v.querySelector('#tsRetry');if(rt)rt.onclick=()=>{tsErr='';tsDraw();tsLoad(true).then(tsDraw,tsDraw)};return}
  if(!people().some(m=>m.email===who))who=me;
- v.innerHTML=header()+`<div id="tsBody">${{cal:vCal,lv:vLv,rep:vRep,sim:vSim,set:vSet}[sub]()}</div><p class="mu" style="text-align:center">AM_Timesheet.json · v51</p>`;
+ v.innerHTML=header()+`<div id="tsBody">${{cal:vCal,lv:vLv,rep:vRep,sim:vSim,set:vSet}[sub]()}</div><p class="mu" style="text-align:center">AM_Timesheet.json · v52</p>`;
  v.scrollTop=st;bindTS()}
 function bindTS(){const v=document.getElementById('tsx'),q=s=>v.querySelector(s),on=(s,f)=>{const e=q(s);if(e)e.onclick=f};
  on('#tsClose',closeTS);on('#tsRs',()=>{toast(X('جارٍ التحديث…','Refreshing…'));tsLoad(true).then(tsDraw,tsDraw)});
@@ -405,7 +425,7 @@ const tsOn=()=>!!(F&&typeof mem==='function'&&mem()&&!mem().tsOff);
 let tsTried=false;
 /* home banner with quick "register today" */
 function banner(){const T=today();let line1=X('اضغط لفتح التايم شيت','Tap to open the timesheet'),line2='',quick='';
- if(TS&&prof(me)){const s=stat(me,curM()),x=dayInfo(me,T),a=attAt(me,T);const wk=weekStat(me,wkOf(T));line1=X('هذا الأسبوع ','This week ')+clean(hm(wk.cr))+' / '+clean(hm(wk.plan));line2=(bankNow(me)<0?X('عليّ ','I owe '):X('رصيدي ','My balance '))+clean(sg(bankNow(me)))+' · '+X('السنوية ','Annual ')+alLeft(me);
+ if(TS&&prof(me)){const s=stat(me,curM()),x=dayInfo(me,T),a=attAt(me,T);const wk=weekStat(me,wkOf(T));line1=X('هذا الأسبوع ','This week ')+clean(hm(wk.cr))+' / '+clean(hm(wk.plan));line2=(bankToday(me)<0?X('عليّ ','I owe '):X('رصيدي ','My balance '))+clean(sg(bankToday(me)))+' · '+X('السنوية ','Annual ')+alNow(me);
   const st=a?X('اليوم مسجّل: ','Today logged: ')+a.s+'–'+a.e+' ('+clean(hm(x.min))+')':x.lv?X('اليوم: ','Today: ')+kn(x.k):x.k==='pre'?'':(x.k==='hol'?X('اليوم عطلة رسمية','Today is a public holiday'):x.k==='we'?X('اليوم عطلة نهاية الأسبوع','Today is the weekend'):X('اليوم غير مسجّل بعد','Today not logged yet'));
   if(x.k!=='pre'&&!x.lv)quick=`<div class="tsq"><span>${st}</span><div class="tsqb">${a?'':`<button type="button" data-tsquick>✓ ${X('تسجيل اليوم','Log today')} ${C().start}–${C().end}</button>`}<button type="button" data-tsday>${a?X('تعديل','Edit'):X('وقت آخر','Other time')}</button></div></div>`;else if(st)quick=`<div class="tsq"><span>${st}</span></div>`}
  else if(TS)line2=X('ابدأ بضبط بياناتك','Start by setting up your data');
