@@ -3,10 +3,11 @@
    requests, schedules or a separate server. Same engine: 8 h/day × 5 days + 30 min break, monthly target
    (default 160 h), overtime carried over month to month, shortfalls covered from the overtime balance,
    annual / compensatory / sick leave, German public holidays by state.
+   v44: break checkbox (08:00–16:30 with / 08:00–16:00 without), multi-day selection with the same times, tidy date fields.
    v43: own bottom tab "التايم شيت", quick "register today" on the home banner, even icon sizes.
    Data: AM_Timesheet.json in the AFS Family data folder on Google Drive. */
 (()=>{'use strict';if(window.__afsTS)return;window.__afsTS=1;
-try{document.querySelector('meta[name=app-version]').setAttribute('content','v43')}catch(_){}
+try{document.querySelector('meta[name=app-version]').setAttribute('content','v44')}catch(_){}
 /* ================= utils ================= */
 const pad=n=>String(n).padStart(2,'0'),ymd=(y,m,d)=>y+'-'+pad(m)+'-'+pad(d);
 const s2d=s=>new Date(+s.slice(0,4),+s.slice(5,7)-1,+s.slice(8,10),12),d2s=d=>ymd(d.getFullYear(),d.getMonth()+1,d.getDate());
@@ -25,6 +26,12 @@ const X=(a,e)=>LT(a,e),ic=(e,cls)=>`<span class="ic${cls?' '+cls:''}" aria-hidde
 function tsel(id,v){const[h,m]=(v||'08:00').split(':').map(Number),mins=[...new Set([...Array(12)].map((_,i)=>i*5).concat(m))].sort((a,b)=>a-b);
  return`<div class="tsel" id="${id}"><select data-hh aria-label="HH">${[...Array(24)].map((_,i)=>`<option ${i===h?'selected':''}>${pad(i)}</option>`).join('')}</select><b>:</b><select data-mm aria-label="MM">${mins.map(i=>`<option ${i===m?'selected':''}>${pad(i)}</option>`).join('')}</select></div>`}
 const tval=(root,id)=>{const b=root.querySelector('#'+id);return b?b.querySelector('[data-hh]').value+':'+b.querySelector('[data-mm]').value:''};
+const BRK=30,mn2t=n=>{n=((n%1440)+1440)%1440;return pad(Math.floor(n/60))+':'+pad(n%60)};
+function tset(root,id,v){const b=root.querySelector('#'+id);if(!b)return;const[h,m]=v.split(':');b.querySelector('[data-hh]').value=h;const mm=b.querySelector('[data-mm]');if(![...mm.options].some(o=>o.value===m)){const o=document.createElement('option');o.textContent=m;mm.appendChild(o)}mm.value=m}
+const brkBox=(id,on,short)=>`<label class="chk${short?' sm':''}"><input type="checkbox" ${id?`id="${id}"`:'data-b'} ${on?'checked':''}><span>${short?X('استراحة','Break'):X('يوجد استراحة (30 دقيقة)','Break (30 min)')}</span></label>`;
+/* ticking the break adds 30 min to the end time, unticking removes them (08:00–16:30 ⇄ 08:00–16:00); both times stay editable */
+function brkWire(root,cb,sId,eId,after){cb.addEventListener('change',()=>{tset(root,eId,mn2t(tmn(tval(root,eId))+(cb.checked?BRK:-BRK)));if(after)after()})}
+const dIn=(type,id,v)=>`<div class="dI">${ic('📅')}<input type="${type}" id="${id}" value="${esc(v)}"></div>`;
 const fld=(l,inner)=>`<label class="fld"><span>${l}</span>${inner}</label>`;
 /* ================= storage ================= */
 const TSN='AM_Timesheet.json';let TS=null,tsFid=null,tsSnap='',tsLoading=null,tsAt=0,tsVER=0,tsErr='';
@@ -101,7 +108,8 @@ function simulate(m,a,b,bankH,al,p){const D=dayMin(p),wd=daysR(mFirst(m),mLast(m
  list.forEach(d=>inM[A.kinds[d]]++);const outside=wd.filter(d=>!list.includes(d)),hd=daysR(mFirst(m),mLast(m)).filter(d=>dow(d)<5&&hName(d)).length,cr=(inM.annual+inM.comp+outside.length+(isPart(p)?0:hd))*D,req=reqM(p)*60;
  return{list,all,hol,A,inM,outside,hd,cr,req,diff:cr-req,alAfter:al-A.annual}}
 /* ================= UI state ================= */
-let who='',ym=curM(),sub='cal',SIM=null;
+let who='',ym=curM(),sub='cal',SIM=null,pick=null;
+const pickable=d=>{const x=dayInfo(who,d);return canEdit(who)&&x.k!=='pre'&&!x.lv};
 const canEdit=id=>id===me||adm(),people=()=>(F&&F.members||[]).filter(m=>!m.blocked&&(adm()||m.email===me));
 const KC={work:'var(--ok)',short:'var(--wt)',absent:'var(--er)',annual:'var(--an)',comp:'var(--cp)',sick:'var(--sk)',hol:'var(--ho)',unpaid:'var(--er)'};
 const KN={work:['دوام كامل','Full day'],short:['أقل من المطلوب','Short day'],absent:['غياب / بدون تسجيل','Absent / not logged'],annual:['إجازة سنوية','Annual leave'],comp:['من الساعات المتراكمة','From overtime'],sick:['إجازة مرضية','Sick leave'],hol:['عطلة رسمية','Public holiday'],unpaid:['إجازة غير مغطاة (0 ساعة)','Uncovered leave (0 h)'],pre:['قبل بدء الحساب','Before tracking start'],we:['عطلة نهاية الأسبوع','Weekend'],none:['لم يُسجَّل بعد','Not logged yet']};
@@ -143,8 +151,10 @@ function statCard(id,m){const s=stat(id,m),p=prof(id);if(s.pre)return`<div class
  <div class="kv"><span>${X('الإجازة السنوية المتبقية','Annual leave left')}</span><b>${iso(alLeft(id))} ${X('يوم','d')}</b></div><div class="kv"><span>${X('المرضية هذه السنة','Sick days this year')}</span><b>${sickUsed(id)}${p.sickMax?' / '+p.sickMax:''}</b></div>
  <div class="mu" style="margin-top:6px">${Object.keys(s.n).filter(k=>s.n[k]).map(k=>kn(k)+' '+s.n[k]).join(' · ')}</div></div>`}
 function vCal(){if(!prof(who))return setupCard();
- return`<div class="card">${calGrid(ym,d=>{const x=dayInfo(who,d);return{cls:x.k,html:x.k==='work'||x.k==='short'?hm(x.min):(CELL[x.k]||'')}})}${legend()}</div>
- ${canEdit(who)?`<div class="g2 btn2"><button class="p" id="tsTable">${ic('📝')}<span>${X('إدخال الشهر كجدول','Enter month as table')}</span></button><button id="tsLv">${ic('🌴')}<span>${X('تسجيل إجازة','Record leave')}</span></button></div>`:''}${statCard(who,ym)}`}
+ const pb=pick?`<div class="card pbar"><div class="row"><b style="flex:1">${X('اختيار عدة أيام','Select several days')}: ${pick.size}</b><button id="pkX" class="ib" aria-label="cancel">✕</button></div><p class="mu">${X('اضغط على الأيام في التقويم لتحديدها ثم سجّلها بنفس التوقيت.','Tap days on the calendar, then log them with the same times.')}</p>
+ <div class="g2 btn2"><button id="pkWk">${ic('\u2705')}<span>${X('أيام العمل حتى اليوم','Workdays up to today')}</span></button><button class="p" id="pkGo" ${pick.size?'':'disabled'}>${ic('\u23F1')}<span>${X('تسجيل المحدد','Log selected')}</span></button></div></div>`:'';
+ return`${pb}<div class="card">${calGrid(ym,d=>{const x=dayInfo(who,d);return{cls:x.k+(pick&&pick.has(d)?' sel':''),html:x.k==='work'||x.k==='short'?hm(x.min):(CELL[x.k]||'')}})}${legend()}</div>
+ ${canEdit(who)?`<div class="g3 btn3"><button class="p" id="tsTable">${ic('📝')}<span>${X('الشهر كجدول','Month table')}</span></button><button id="tsPick" class="${pick?'on':''}">${ic('☑️')}<span>${X('عدة أيام','Several days')}</span></button><button id="tsLv">${ic('🌴')}<span>${X('تسجيل إجازة','Record leave')}</span></button></div>`:''}${statCard(who,ym)}`}
 function vLv(){if(!prof(who))return setupCard();const L2=TS.leaves.filter(l=>l.emp===who).sort((a,b)=>a.from<b.from?1:-1),b=bankNow(who),p=prof(who);
  return`<div class="card"><div class="g3"><div class="kpi">${ic('🌴')}<b>${iso(alLeft(who))}</b><span>${X('السنوية المتبقية','Annual left')}</span></div><div class="kpi">${ic('⏱')}<b>${hm(b)}</b><span>${X('المتراكم','Overtime')}</span></div><div class="kpi">${ic('🤒')}<b>${sickUsed(who)}${p.sickMax?'/'+p.sickMax:''}</b><span>${X('المرضية','Sick')}</span></div></div>
  <div class="mu" style="margin-top:8px">${X('ترتيب الاستقطاع','Deduction order')}: <b>${X(...DED[C().ded])}</b> · ${X('الإضافة السنوية القادمة','Next annual addition')}: <b>${(n=>n?dfull(n)+' (+'+p.alYear+')':'—')(accr(p).next)}</b></div>
@@ -164,7 +174,7 @@ function vSim(){const p=prof(who);if(!SIM)SIM={a:'',b:'',bank:p?r2(bankNow(who)/
  <p class="mu">${calcNote()}</p>`}
 function vSet(){const p=prof(who)||{},A=adm(),ce=canEdit(who),c=C();
  return`${ce?`<div class="card"><b>${X('بيانات الحساب لـ ','Profile of ')}<span translate="no">${esc(nm(who))}</span></b>
- <div class="g2">${fld(X('تاريخ التعيين','Hire date'),`<input type="date" id="pHire" value="${esc(p.hire||'')}">`)}${fld(X('بدء الحساب من شهر','Start tracking from'),`<input type="month" id="pFrom" value="${esc(p.trackFrom||curM())}">`)}</div>
+ ${fld(X('تاريخ التعيين','Hire date'),dIn('date','pHire',p.hire||''))}${fld(X('بدء الحساب من شهر','Start tracking from'),dIn('month','pFrom',p.trackFrom||curM()))}
  <div class="g2">${fld(X('الساعات المتراكمة في البداية','Opening overtime (h)'),`<input type="number" id="pBank" value="${r2((+p.bank0||0)/60)}" step="0.25" inputmode="decimal">`)}${fld(X('الإجازات المتبقية في البداية','Opening annual leave'),`<input type="number" id="pAl" value="${p.al0??''}" step="0.5" inputmode="decimal">`)}</div>
  <div class="g2">${fld(X('الإجازة السنوية (يوم/سنة) *','Annual leave (days/year) *'),`<input type="number" id="pAy" value="${p.alYear??''}" step="0.5" min="0" inputmode="decimal">`)}${fld(X('حد المرضية السنوي','Yearly sick limit'),`<input type="number" id="pSm" value="${p.sickMax||''}" inputmode="numeric" placeholder="—">`)}</div>
  <div class="g2">${fld(X('الساعات المطلوبة أسبوعياً','Hours per week'),`<input type="number" id="pW" value="${p.wH||''}" step="0.5" min="0" inputmode="decimal" placeholder="—">`)}${fld(X('الساعات المطلوبة شهرياً','Hours per month'),`<input type="number" id="pM" value="${p.mH||''}" step="0.5" min="0" inputmode="decimal" placeholder="—">`)}</div><div class="hint" id="pHint"></div>
@@ -173,7 +183,7 @@ function vSet(){const p=prof(who)||{},A=adm(),ce=canEdit(who),c=C();
  <button class="p wide" id="pSave">${X('حفظ','Save')}</button></div>`:''}
  ${A?`<div class="card"><b>${X('إعدادات الدوام (تُطبَّق على الجميع)','Work settings (for everyone)')}</b>
  <div class="g2">${fld(X('بداية الدوام','Start'),tsel('cS',c.start))}${fld(X('نهاية الدوام','End'),tsel('cE',c.end))}</div>
- <div class="g2">${fld(X('الاستراحة (دقيقة)','Break (min)'),`<input type="number" id="cB" value="${c.brk}" inputmode="numeric">`)}${fld(X('الساعات الشهرية','Monthly hours'),`<input type="number" id="cM" value="${c.monthly}" inputmode="decimal">`)}</div>
+ ${brkBox('cB',c.brk>0)}<div class="hint" id="cHint"></div>${fld(X('الساعات الشهرية','Monthly hours'),`<input type="number" id="cM" value="${c.monthly}" inputmode="decimal">`)}
  ${fld(X('الولاية (العطل الرسمية)','State (public holidays)'),`<select id="cSt">${Object.entries(STATES).map(([k,v])=>`<option value="${k}" ${c.state===k?'selected':''}>${v}</option>`).join('')}</select>`)}<button id="cLoc" class="wide" style="margin-bottom:10px">${ic('📍')}${X('الولاية من موقعي','State from my location')}</button>
  <div class="fld"><span>${X('ترتيب استقطاع الإجازة','Leave deduction order')}</span>${Object.keys(ORDER).map(k=>`<label class="opt ${c.ded===k?'on':''}"><input type="radio" name="tsded" value="${k}" ${c.ded===k?'checked':''}><span>${X(...DED[k])}</span></label>`).join('')}</div>
  <button class="p wide" id="cSave">${X('حفظ ونشر للجميع','Save & apply to everyone')}</button></div>`:`<div class="card"><p class="mu" style="margin:0">${calcNote()}</p></div>`}`}
@@ -182,22 +192,32 @@ function dayOpen(d,id){id=id||who;const x=dayInfo(id,d),can=canEdit(id)&&x.k!=='
  const o=tsSheet(dlong(d),`${hName(d)?`<p class="er">${esc(hName(d))}</p>`:''}<div class="card"><div class="kv"><span translate="no">${esc(nm(id))}</span><b>${kn(x.k)}</b></div><div class="kv"><span>${X('الساعات المحتسبة','Credited')}</span><b>${hm(x.min)}</b></div>
  ${x.lv?`<div class="kv"><span>${X(...(LTY[x.lv.type]||LTY.regular))}</span><b>${rng(x.lv.from,x.lv.to)}</b></div>`:''}</div>
  ${x.lv&&can?`<button class="e wide" id="dLv">${X('حذف هذه الإجازة كاملة','Delete this whole leave')}</button>`:''}
- ${can&&!x.lv?`<div class="card"><div class="g2">${fld(X('الحضور','Start'),tsel('s',a.s))}${fld(X('الانصراف','End'),tsel('e',a.e))}</div>${fld(X('الاستراحة (دقيقة)','Break (min)'),`<input type="number" id="b" value="${a.b??C().brk}" min="0" step="5" inputmode="numeric">`)}<div class="box" id="pv"></div>
+ ${can&&!x.lv?`<div class="card"><div class="g2">${fld(X('الحضور','Start'),tsel('s',a.s))}${fld(X('الانصراف','End'),tsel('e',a.e))}</div>${brkBox('b',(a.b??C().brk)>0)}<div class="box" id="pv"></div>
  <div class="g2 btn2"><button class="p" id="sv">${X('حفظ','Save')}</button><button id="full">${X('يوم كامل ','Full day ')}${iso(C().start+'–'+C().end)}</button></div>${a0?`<button class="e wide" id="cl" style="margin-top:8px">${X('مسح التسجيل','Clear entry')}</button>`:''}</div>`:''}`),q=s=>o.querySelector(s);
  const dl=q('#dLv');if(dl)dl.onclick=()=>{if(!confirm(X('حذف الإجازة؟','Delete leave?')))return;const lid=x.lv.id;o.remove();tsMut(S=>S.leaves=S.leaves.filter(l=>l.id!==lid))};
- if(!can||x.lv)return;const pv=()=>{q('#pv').innerHTML=X('الساعات: ','Hours: ')+'<b>'+hm(span(tval(o,'s'),tval(o,'e'),+q('#b').value||0))+'</b>'};o.querySelectorAll('select,input').forEach(i=>i.oninput=i.onchange=pv);pv();
+ if(!can||x.lv)return;const pv=()=>{q('#pv').innerHTML=X('الساعات: ','Hours: ')+'<b>'+hm(span(tval(o,'s'),tval(o,'e'),q('#b').checked?BRK:0))+'</b>'};o.querySelectorAll('select').forEach(i=>i.onchange=pv);brkWire(o,q('#b'),'s','e',pv);pv();
  const put=v=>{o.remove();tsMut(S=>{(S.att[id]=S.att[id]||{})[d]=v})};
- q('#sv').onclick=()=>put({s:tval(o,'s'),e:tval(o,'e'),b:+q('#b').value||0});q('#full').onclick=()=>put({s:C().start,e:C().end,b:C().brk});
+ q('#sv').onclick=()=>put({s:tval(o,'s'),e:tval(o,'e'),b:q('#b').checked?BRK:0});q('#full').onclick=()=>put({s:C().start,e:C().end,b:C().brk});
  const c=q('#cl');if(c)c.onclick=()=>{o.remove();tsMut(S=>{if(S.att[id])delete S.att[id][d]})}}
+function multiSheet(L0){if(!L0.length)return;const id=who,a0=attAt(id,L0[0])||{s:C().start,e:C().end,b:C().brk},had=L0.some(d=>attAt(id,d));
+ const o=tsSheet(X('تسجيل ','Log ')+L0.length+X(' يوم',' days'),`<div class="card"><div class="mu">${L0.map(d=>dshort(d)).join(' · ')}</div></div>
+ <div class="card"><div class="g2">${fld(X('الحضور','Start'),tsel('s',a0.s))}${fld(X('الانصراف','End'),tsel('e',a0.e))}</div>${brkBox('b',(a0.b??C().brk)>0)}<div class="box" id="pv"></div>
+ <button class="p wide" id="sv">${X('حفظ للأيام المحددة','Save for selected days')}</button>${had?`<button class="e wide" id="cl" style="margin-top:8px">${X('مسح تسجيل الأيام المحددة','Clear selected days')}</button>`:''}</div>`),q=s=>o.querySelector(s);
+ const pv=()=>{const m=span(tval(o,'s'),tval(o,'e'),q('#b').checked?BRK:0);q('#pv').innerHTML=X('لكل يوم: ','Per day: ')+'<b>'+hm(m)+'</b> · '+X('المجموع: ','Total: ')+'<b>'+hm(m*L0.length)+'</b>'};
+ o.querySelectorAll('select').forEach(i=>i.onchange=pv);brkWire(o,q('#b'),'s','e',pv);pv();
+ q('#sv').onclick=()=>{const v={s:tval(o,'s'),e:tval(o,'e'),b:q('#b').checked?BRK:0};if(span(v.s,v.e,v.b)<=0)return toast(X('أوقات غير صحيحة','Invalid times'));o.remove();pick=null;tsMut(S=>{const A=S.att[id]=S.att[id]||{};L0.forEach(d=>A[d]=Object.assign({},v))},X('تم تسجيل ','Logged ')+L0.length+X(' يوم ✓',' days ✓'))};
+ const c=q('#cl');if(c)c.onclick=()=>{if(!confirm(X('مسح تسجيل الأيام المحددة؟','Clear the selected days?')))return;o.remove();pick=null;tsMut(S=>{const A=S.att[id];if(A)L0.forEach(d=>delete A[d])})}}
 function tableSheet(){const p=prof(who),st=tStart(p),T=today(),R=daysR(mFirst(ym),mLast(ym)).filter(d=>(!st||d>=st)&&!(leaveAt(who,d)&&isWork(d))&&(isWork(d)||attAt(who,d)));
  const o=tsSheet(mtitle(ym),`<p class="mu">${X('حدّد الأيام وأوقات الحضور والانصراف (نظام 24 ساعة). الأيام غير المحددة تُمسح. أيام الإجازة لا تظهر هنا.','Tick the days and set the times (24 h). Unticked days are cleared. Leave days are not listed.')}</p>
  <div class="g2 btn2"><button id="tAll">${X('تحديد حتى اليوم','Tick up to today')}</button><button id="tNone">${X('إلغاء التحديد','Untick all')}</button></div>
- <div class="tw"><table class="t"><tr><th></th><th>${X('اليوم','Day')}</th><th>${X('الحضور','Start')}</th><th>${X('الانصراف','End')}</th><th>${X('استراحة','Brk')}</th><th>${X('ساعات','Hours')}</th></tr>${R.map(d=>{const a=attAt(who,d);return`<tr data-r="${d}"><td><input type="checkbox" ${a?'checked':''}></td><td style="white-space:nowrap">${+d.slice(8)} <span class="mu">${wdn(d)}</span></td><td>${tsel('s'+d,a?a.s:C().start)}</td><td>${tsel('e'+d,a?a.e:C().end)}</td><td><input type="number" data-b value="${a?a.b??C().brk:C().brk}" class="brk" inputmode="numeric"></td><td data-hrs></td></tr>`}).join('')}</table></div>
+ <div class="card inner"><b>${X('توقيت موحّد للأيام المحددة','Same times for the ticked days')}</b><div class="g2">${fld(X('الحضور','Start'),tsel('uS',C().start))}${fld(X('الانصراف','End'),tsel('uE',C().end))}</div>${brkBox('uB',C().brk>0)}<button class="p wide" id="tApply">${X('تطبيق على الأيام المحددة','Apply to ticked days')}</button></div>
+ <div class="tw"><table class="t"><tr><th></th><th>${X('اليوم','Day')}</th><th>${X('الحضور','Start')}</th><th>${X('الانصراف','End')}</th><th>${X('استراحة','Brk')}</th><th>${X('ساعات','Hours')}</th></tr>${R.map(d=>{const a=attAt(who,d);return`<tr data-r="${d}"><td><input type="checkbox" data-on ${a?'checked':''}></td><td style="white-space:nowrap">${+d.slice(8)} <span class="mu">${wdn(d)}</span></td><td>${tsel('s'+d,a?a.s:C().start)}</td><td>${tsel('e'+d,a?a.e:C().end)}</td><td>${brkBox('',(a?a.b??C().brk:C().brk)>0,1)}</td><td data-hrs></td></tr>`}).join('')}</table></div>
  <div class="box" id="tTot"></div><button class="p wide" id="tSave">${X('حفظ الشهر','Save month')}</button>`),q=s=>o.querySelector(s),rows=()=>[...o.querySelectorAll('tr[data-r]')];
- const up=()=>{let tot=0;rows().forEach(tr=>{const d=tr.dataset.r,on=tr.querySelector('input[type=checkbox]').checked,m=span(tval(tr,'s'+d),tval(tr,'e'+d),+tr.querySelector('[data-b]').value||0);tr.querySelector('[data-hrs]').innerHTML=on?hm(m):'—';tr.style.opacity=on?1:.55;if(on)tot+=m});q('#tTot').innerHTML=X('مجموع الأيام المحددة: ','Ticked total: ')+'<b>'+hm(tot)+'</b>'};
- rows().forEach(tr=>tr.querySelectorAll('select,input').forEach(i=>i.onchange=i.oninput=up));up();
- q('#tAll').onclick=()=>{rows().forEach(tr=>{if(tr.dataset.r<=T&&isWork(tr.dataset.r))tr.querySelector('input[type=checkbox]').checked=true});up()};q('#tNone').onclick=()=>{rows().forEach(tr=>tr.querySelector('input[type=checkbox]').checked=false);up()};
- q('#tSave').onclick=()=>{const v={};rows().forEach(tr=>{const d=tr.dataset.r;v[d]=tr.querySelector('input[type=checkbox]').checked?{s:tval(tr,'s'+d),e:tval(tr,'e'+d),b:+tr.querySelector('[data-b]').value||0}:null});o.remove();
+ const up=()=>{let tot=0;rows().forEach(tr=>{const d=tr.dataset.r,on=tr.querySelector('[data-on]').checked,m=span(tval(tr,'s'+d),tval(tr,'e'+d),tr.querySelector('[data-b]').checked?BRK:0);tr.querySelector('[data-hrs]').innerHTML=on?hm(m):'—';tr.style.opacity=on?1:.55;if(on)tot+=m});q('#tTot').innerHTML=X('مجموع الأيام المحددة: ','Ticked total: ')+'<b>'+hm(tot)+'</b>'};
+ rows().forEach(tr=>{const d=tr.dataset.r;tr.querySelectorAll('select,[data-on]').forEach(i=>i.onchange=up);brkWire(tr,tr.querySelector('[data-b]'),'s'+d,'e'+d,up)});brkWire(o,q('#uB'),'uS','uE');up();
+ q('#tApply').onclick=()=>{const S0=tval(o,'uS'),E0=tval(o,'uE'),B0=q('#uB').checked;let n=0;rows().forEach(tr=>{if(!tr.querySelector('[data-on]').checked)return;const d=tr.dataset.r;tset(tr,'s'+d,S0);tset(tr,'e'+d,E0);tr.querySelector('[data-b]').checked=B0;n++});up();toast(n?X(`طُبّق على ${n} يوم – اضغط «حفظ الشهر»`,`Applied to ${n} days – press “Save month”`):X('حدّد الأيام أولاً','Tick the days first'))};
+ q('#tAll').onclick=()=>{rows().forEach(tr=>{if(tr.dataset.r<=T&&isWork(tr.dataset.r))tr.querySelector('[data-on]').checked=true});up()};q('#tNone').onclick=()=>{rows().forEach(tr=>tr.querySelector('[data-on]').checked=false);up()};
+ q('#tSave').onclick=()=>{const v={};rows().forEach(tr=>{const d=tr.dataset.r;v[d]=tr.querySelector('[data-on]').checked?{s:tval(tr,'s'+d),e:tval(tr,'e'+d),b:tr.querySelector('[data-b]').checked?BRK:0}:null});o.remove();
   tsMut(S=>{const A=S.att[who]=S.att[who]||{};Object.entries(v).forEach(([d,x])=>{if(x)A[d]=x;else delete A[d]})})}}
 function leaveForm(type0){const p=prof(who);let typ=type0||'regular',A=null;
  const o=tsSheet(X('تسجيل إجازة','Record leave'),`<div class="fld"><span>${X('نوع الإجازة','Leave type')}</span>${['regular','annual','comp','sick'].map(k=>`<div class="opt ${k===typ?'on':''}" data-ty="${k}">${ic(LVI[k])}<div><b>${X(...LTY[k])}</b><div class="mu">${k==='regular'?X(...DED[C().ded]):k==='annual'?X('المتبقي: ','Left: ')+alLeft(who)+X(' يوم',' d'):k==='comp'?X('الرصيد: ','Balance: ')+hm(bankNow(who)):X('تُحسب دواماً كاملاً ولا تُخصم من أي رصيد','Counts as a full day, nothing is deducted')}</div></div></div>`).join('')}</div>
@@ -253,14 +273,16 @@ function tsDraw(){const v=document.getElementById('tsx');if(!v)return;const st=v
  if(!TS){v.innerHTML=`<div class="tbar">${ic('⏱','lg2')}<b class="ttl" style="flex:1">${X('التايم شيت','Timesheet')}</b><button id="tsClose" class="ib">✕</button></div><div class="card">${tsErr?`<p class="er">${esc(tsErr)}</p><button class="p wide" id="tsRetry">${X('إعادة المحاولة','Try again')}</button>`:`<p class="mu">${X('جارٍ التحميل…','Loading…')}</p>`}</div>`;
   v.querySelector('#tsClose').onclick=closeTS;const rt=v.querySelector('#tsRetry');if(rt)rt.onclick=()=>{tsErr='';tsDraw();tsLoad(true).then(tsDraw,tsDraw)};return}
  if(!people().some(m=>m.email===who))who=me;
- v.innerHTML=header()+`<div id="tsBody">${{cal:vCal,lv:vLv,rep:vRep,sim:vSim,set:vSet}[sub]()}</div><p class="mu" style="text-align:center">AM_Timesheet.json · v43</p>`;
+ v.innerHTML=header()+`<div id="tsBody">${{cal:vCal,lv:vLv,rep:vRep,sim:vSim,set:vSet}[sub]()}</div><p class="mu" style="text-align:center">AM_Timesheet.json · v44</p>`;
  v.scrollTop=st;bindTS()}
 function bindTS(){const v=document.getElementById('tsx'),q=s=>v.querySelector(s),on=(s,f)=>{const e=q(s);if(e)e.onclick=f};
  on('#tsClose',closeTS);on('#tsRs',()=>{toast(X('جارٍ التحديث…','Refreshing…'));tsLoad(true).then(tsDraw,tsDraw)});
- const w=q('#tsWho');if(w)w.onchange=e=>{who=e.target.value;SIM=null;tsDraw()};
- v.querySelectorAll('[data-sub]').forEach(b=>b.onclick=()=>{sub=b.dataset.sub;tsDraw();v.scrollTop=0});
+ const w=q('#tsWho');if(w)w.onchange=e=>{who=e.target.value;SIM=null;pick=null;tsDraw()};
+ v.querySelectorAll('[data-sub]').forEach(b=>b.onclick=()=>{sub=b.dataset.sub;pick=null;tsDraw();v.scrollTop=0});
  v.querySelectorAll('[data-tm]').forEach(b=>b.onclick=()=>{ym=addM(ym,+b.dataset.tm);tsDraw()});
- if(sub==='cal'){v.querySelectorAll('#tsBody .cal [data-tsd]').forEach(c=>c.onclick=()=>dayOpen(c.dataset.tsd));on('#tsTable',tableSheet)}
+ if(sub==='cal'){v.querySelectorAll('#tsBody .cal [data-tsd]').forEach(c=>c.onclick=()=>{const d=c.dataset.tsd;if(!pick)return dayOpen(d);if(!pickable(d))return toast(X('لا يمكن اختيار هذا اليوم','This day cannot be selected'));pick.has(d)?pick.delete(d):pick.add(d);tsDraw()});on('#tsTable',tableSheet);
+  on('#tsPick',()=>{pick=pick?null:new Set();tsDraw()});on('#pkX',()=>{pick=null;tsDraw()});on('#pkGo',()=>multiSheet([...pick].sort()));
+  on('#pkWk',()=>{const T=today();daysR(mFirst(ym),mLast(ym)).forEach(d=>{if(d<=T&&isWork(d)&&pickable(d))pick.add(d)});tsDraw()})}
  on('#tsLv',()=>leaveForm());v.querySelectorAll('[data-lvdel]').forEach(b=>b.onclick=()=>{if(!confirm(X('حذف الإجازة؟ يعود رصيدها تلقائياً.','Delete this leave? Its balance is restored.')))return;const id=b.dataset.lvdel;tsMut(S=>S.leaves=S.leaves.filter(l=>l.id!==id))});
  on('#tsPdf',report);on('#tsWa',()=>{const t=repText();if(navigator.share)navigator.share({text:t}).catch(()=>{});else window.open('https://wa.me/?text='+encodeURIComponent(t),'_blank')});
  if(sub==='sim')bSim();
@@ -271,7 +293,9 @@ function bindTS(){const v=document.getElementById('tsx'),q=s=>v.querySelector(s)
    const v2={hire:q('#pHire').value,trackFrom:fr,bank0:Math.round((+q('#pBank').value||0)*60),al0:q('#pAl').value===''?+ay:+q('#pAl').value,alYear:+ay,sickMax:+q('#pSm').value||0,wH:W,mH:M,sick0:+q('#pS0').value||0};tsMut(S=>{S.people[who]=Object.assign(S.people[who]||{},v2)})});
   v.querySelectorAll('[name=tsded]').forEach(r=>r.onchange=()=>v.querySelectorAll('label.opt').forEach(x=>x.classList.toggle('on',x.querySelector('input').checked)));
   on('#cLoc',()=>{if(!navigator.geolocation)return toast(X('تعذّر تحديد الموقع','Location unavailable'));navigator.geolocation.getCurrentPosition(async p=>{try{const a=(await(await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${p.coords.latitude}&lon=${p.coords.longitude}&accept-language=de`)).json()).address||{};if(a.country_code!=='de')return toast(X('الموقع خارج ألمانيا','Location is outside Germany'));const k=Object.keys(STATES).find(c=>String(a.state||'').includes(STATES[c]));if(!k)return toast(X('تعذّر تحديد الولاية','State not found'));q('#cSt').value=k;toast(STATES[k])}catch(_){toast(X('تعذّر تحديد الموقع','Location unavailable'))}},()=>toast(X('تعذّر تحديد الموقع','Location unavailable')),{timeout:12000})});
-  on('#cSave',()=>{if(!adm())return;const c={start:tval(v,'cS'),end:tval(v,'cE'),brk:+q('#cB').value||0,monthly:+q('#cM').value||160,state:q('#cSt').value,ded:(v.querySelector('[name=tsded]:checked')||{}).value||'bank_first'};if(tmn(c.end)-tmn(c.start)-c.brk<=0)return toast(X('أوقات الدوام غير صحيحة','Invalid work times'));tsMut(S=>Object.assign(S.cfg,c),X('تم النشر للجميع ✓','Applied to everyone ✓'))})}}
+  if(q('#cB')){const ch=()=>{const b=q('#cB').checked?BRK:0,m=tmn(tval(v,'cE'))-tmn(tval(v,'cS'))-b;q('#cHint').className='hint'+(m>0?'':' er');q('#cHint').textContent=X(`الدوام ${tval(v,'cS')}–${tval(v,'cE')}، الاستراحة ${b} دقيقة = ${clean(hm(Math.max(0,m)))} يومياً`,`Work ${tval(v,'cS')}–${tval(v,'cE')}, break ${b} min = ${clean(hm(Math.max(0,m)))} a day`)};
+   brkWire(v,q('#cB'),'cS','cE',ch);v.querySelectorAll('#cS select,#cE select').forEach(x=>x.onchange=ch);ch()}
+  on('#cSave',()=>{if(!adm())return;const c={start:tval(v,'cS'),end:tval(v,'cE'),brk:q('#cB').checked?BRK:0,monthly:+q('#cM').value||160,state:q('#cSt').value,ded:(v.querySelector('[name=tsded]:checked')||{}).value||'bank_first'};if(tmn(c.end)-tmn(c.start)-c.brk<=0)return toast(X('أوقات الدوام غير صحيحة','Invalid work times'));tsMut(S=>Object.assign(S.cfg,c),X('تم النشر للجميع ✓','Applied to everyone ✓'))})}}
 function openTS(sub0){if(!F||!me)return;who=who||me;if(sub0)sub=sub0;let v=document.getElementById('tsx');if(!v){v=document.createElement('div');v.id='tsx';v.className='vw tsw';document.body.appendChild(v)}markTab(true);tsDraw();
  tsLoad(true).then(()=>{if(!TS.people[me]&&!adm())sub='set';tsDraw()},()=>tsDraw())}
 function closeTS(){const v=document.getElementById('tsx');if(v)v.remove();markTab(false);if(typeof render==='function')render()}
@@ -343,8 +367,16 @@ const css=document.createElement('style');css.textContent=`
 .tsw .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-inline-end:6px}
 .tsw .hint{font-size:12.5px;padding:8px 10px;border-radius:10px;margin:0 0 10px;background:color-mix(in srgb,var(--pr) 10%,var(--card))}.tsw .hint.er{color:var(--er);background:color-mix(in srgb,var(--er) 12%,var(--card))}
 .tsw .tw{overflow-x:auto}.tsw table.t{width:100%;border-collapse:collapse;font-size:12.5px}.tsw table.t th,.tsw table.t td{border-bottom:1px solid var(--bd);padding:6px 3px;text-align:center}.tsw table.t th{color:var(--mu);font-size:11.5px}.tsw table.t td:first-child{text-align:start}
-.tsw table.t .tsel select{height:34px;font-size:13px;padding:2px}.tsw table.t input[type=checkbox]{width:20px;height:20px;margin:0}.tsw table.t .brk{width:52px;height:34px;padding:0 4px;margin:0;text-align:center}
+.tsw table.t .tsel{gap:2px}.tsw table.t .tsel select{height:34px;font-size:14px;padding:0;min-width:32px;-webkit-appearance:none;appearance:none;text-align:center;text-align-last:center;background:var(--card)}.tsw table.t th,.tsw table.t td{padding:6px 2px}.tsw table.t input[type=checkbox]{width:20px;height:20px;margin:0}.tsw table.t .brk{width:52px;height:34px;padding:0 4px;margin:0;text-align:center}
 .tsw button:disabled{opacity:.45}
+.tsw .dI{position:relative;display:flex;align-items:center}.tsw .dI>.ic{position:absolute;inset-inline-start:12px;pointer-events:none;width:20px;height:20px;font-size:17px}
+.tsw .dI input{width:100%;height:46px;min-height:46px;margin:0;padding:0 12px;padding-inline-start:42px;direction:ltr;text-align:start;-webkit-appearance:none;appearance:none;display:flex;align-items:center;line-height:46px;box-sizing:border-box;background:var(--card)}
+.tsw[dir=rtl] .dI input{text-align:right}.tsw .dI input::-webkit-date-and-time-value{text-align:inherit;margin:0}.tsw .dI input::-webkit-calendar-picker-indicator{opacity:0;position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;cursor:pointer}
+.tsw .chk{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--bd);border-radius:12px;margin:0 0 8px;background:var(--card);cursor:pointer;font-size:14px}.tsw .chk input{width:22px;height:22px;margin:0;flex:none;accent-color:var(--pr)}
+.tsw .chk.sm{display:inline-flex;flex-direction:column;gap:2px;padding:2px;border:0;margin:0;background:none;font-size:10.5px;color:var(--mu)}.tsw .chk.sm input{width:20px;height:20px}
+.tsw .btn3{margin-bottom:10px}.tsw .btn3 button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:62px;padding:8px 4px;font-size:12.5px;line-height:1.2}.tsw .btn3 button.on{background:var(--pr);color:#fff;border-color:var(--pr)}
+.tsw .pbar{border:2px solid var(--pr)}.tsw .pbar .row{display:flex;align-items:center;gap:8px}.tsw .pbar p{margin:4px 0 8px}
+.tsw .d.sel{background:color-mix(in srgb,var(--pr) 30%,var(--card))!important;box-shadow:inset 0 0 0 2px var(--pr)}
 .tsbn{flex-direction:column;align-items:stretch;gap:10px;background:linear-gradient(135deg,#5b46c6,#241a63)}
 .tsbn .tsbt{display:flex;align-items:center;gap:16px}.tsbn .tsbt i{font-style:normal;font-size:44px;width:52px;text-align:center;flex:none}
 .tsq{display:flex;flex-direction:column;gap:8px;position:relative;z-index:1;background:#ffffff1f;border-radius:14px;padding:10px 12px}.tsq>span{font-size:13px}
