@@ -1,4 +1,5 @@
-/* AFS Family v40 – Shopping add-on
+/* AFS Family v41 – Shopping add-on
+   v41: safe saving (no lost price edits), purchase history tiles, monthly PDF report
    1) price parsing: 3.4 / 3,4 / ٣٫٤ → 3.4  (25,000 and 1.250.000 → thousands)
    2) purchases grouped per day with day totals
    3) permanent price list (auto from purchases + price edits), pick items when adding requests
@@ -9,7 +10,17 @@
    (new optional fields: todo.de, AM_Shopping.json → cat). */
 if(!window.__afsShopPlus){window.__afsShopPlus=1;
 SEC.shop.includes('cat')||SEC.shop.push('cat');
-try{document.querySelector('meta[name=app-version]').setAttribute('content','v40')}catch(_){}
+try{document.querySelector('meta[name=app-version]').setAttribute('content','v41')}catch(_){}
+
+
+/* ---------- v41: safe saving ----------
+   The 20-second background refresh (poll → famLoad) could reload old data from Drive while a change
+   was being written, so some price edits were silently lost. Saves are now queued, and background
+   reloads wait until the save has finished. */
+let _saveQ=Promise.resolve(),_lock=0,_allow=0,_inflight=null;const _famLoad0=famLoad,_mut0=mut;
+famLoad=function(){if(_lock&&!_allow)return Promise.resolve();if(_allow)_allow--;const p=_famLoad0.apply(this,arguments);_inflight=p.then(()=>{},()=>{});return p};
+mut=function(...a){const run=async()=>{_lock++;try{if(_inflight)await _inflight;_allow=1;const ok=await _mut0.apply(this,a);_allow=0;if(ok===false){try{await _famLoad0()}catch(_){}render()}return ok}finally{_allow=0;_lock--}};const r=_saveQ.then(run,run);_saveQ=r.then(()=>{},()=>{});return r};
+window.afsSaving=()=>_lock>0;
 
 /* ---------- numbers ---------- */
 const num=v=>{let x=String(v??'').trim().replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/٫/g,'.').replace(/[٬،]/g,',').replace(/[^\d.,-]/g,'');
@@ -40,6 +51,56 @@ const loc=()=>L.lang==='en'?'en-GB':'ar-IQ-u-nu-latn';
 const dlabel=k=>{const s=new Date(k+'T12:00').toLocaleDateString(loc(),{weekday:'long',day:'numeric',month:'long',year:'numeric'});return k===dkey(Date.now())?LT('اليوم','Today')+' · '+s:k===dkey(Date.now()-864e5)?LT('أمس','Yesterday')+' · '+s:s};
 const dshort=t=>new Date(t).toLocaleDateString(loc(),{day:'numeric',month:'short',year:'numeric'}),hhmm=t=>new Date(t).toLocaleTimeString(loc(),{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const sumBy=T=>{const o={};T.forEach(t=>{const c=t.pcur||tcur(t);o[c]=(o[c]||0)+(+t.price||0)});return o};
+
+
+/* ---------- v41: purchase history (tiles per day) + monthly report ---------- */
+const mkey=k=>k.slice(0,7),mlabel=m=>new Date(m+'-15T12:00').toLocaleDateString(loc(),{month:'long',year:'numeric'});
+const wday=k=>new Date(k+'T12:00').toLocaleDateString(loc(),{weekday:'long'}),dnum=k=>new Date(k+'T12:00').toLocaleDateString(loc(),{day:'numeric',month:'short'});
+const boughtList=()=>{const by=shopBy&&(F.members||[]).some(m=>m.email===shopBy)?shopBy:'';return(F.todos||[]).filter(t=>t.status==='bought'&&(!by||t.by===by))};
+const groupDays=T=>{const G=new Map();T.slice().sort((a,b)=>(b.boughtAt||b.at||0)-(a.boughtAt||a.at||0)).forEach(t=>{const k=dkey(t.boughtAt||t.at);if(!G.has(k))G.set(k,[]);G.get(k).push(t)});return G};
+const fsl=o=>Object.entries(o).filter(([,v])=>v).map(([c,v])=>`<div translate="no">${money(Math.round(v*100)/100)} ${esc(c)}</div>`).join('')||'<div>0</div>';
+const histHtml=T=>{const G=groupDays(T),M=new Map(),td=dkey(Date.now());[...G].forEach(([k,it])=>{const m=mkey(k);if(!M.has(m))M.set(m,[]);M.get(m).push([k,it])});
+ if(!M.size)return`<p class="mu">${LT('لا توجد مشتريات بعد.','No purchases yet.')}</p>`;
+ return`<p class="mu">${LT('اضغط على أي يوم لعرض مشترياته وتعديل أسعارها.','Tap a day to see its purchases and edit prices.')}</p>`+[...M].map(([m,days])=>{const all=days.flatMap(x=>x[1]);
+ return`<div class="card" style="padding:10px 12px;margin-bottom:8px"><div class="row" style="align-items:flex-start"><div><b>${esc(mlabel(m))}</b><div class="mu">${LT(`${days.length} يوم شراء · ${all.length} مادة`,`${days.length} shopping days · ${all.length} items`)}</div></div><div style="text-align:end"><b class="ok">${fsl(sumBy(all))}</b></div></div><button data-rep="${m}" style="width:100%;margin-top:8px">📄 ${LT('التقرير الشهري (PDF)','Monthly report (PDF)')}</button></div>
+ <div class="dtiles">${days.map(([k,it])=>`<button type="button" class="dtile${k===td?' td':''}" data-day="${k}"><span class="dw">${esc(wday(k))}</span><span class="dd">${esc(dnum(k))}</span><span class="dt">${fsl(sumBy(it))}</span><span class="dc">${LT(`${it.length} مادة`,`${it.length} items`)}</span></button>`).join('')}</div>`}).join('')};
+const daySheet=k=>{const it=boughtList().filter(t=>dkey(t.boughtAt||t.at)===k&&(!sq||norm(t.title+' '+(t.de||'')+' '+(t.note||'')).includes(norm(sq))));if(!it.length)return;
+ const o=sheet(dayCard(k,it.sort((a,b)=>(b.boughtAt||0)-(a.boughtAt||0)))+`<button class="p" id="dclose" style="width:100%">${LT('إغلاق','Close')}</button>`);
+ o.querySelectorAll('[data-pr]').forEach(b=>b.onclick=e=>{e.stopPropagation();o.remove();priceSheet(b.dataset.pr)});
+ o.querySelectorAll('[data-it]').forEach(c=>c.onclick=e=>{if(e.target.closest('button'))return;o.remove();itemSheet(c.dataset.it)});
+ o.querySelectorAll('[data-dsh]').forEach(b=>b.onclick=async e=>{e.stopPropagation();const txt=dayText(k,it);if(navigator.share){try{await navigator.share({text:txt})}catch(_){}}else window.open('https://wa.me/?text='+encodeURIComponent(txt),'_blank')});
+ o.querySelector('#dclose').onclick=()=>o.remove()};
+if(!document.getElementById('afsV41css')){const st=document.createElement('style');st.id='afsV41css';st.textContent=`
+.dtiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin:0 0 14px}
+.dtile{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:start;padding:10px 12px;border-radius:14px;background:var(--card);border:1px solid var(--bd);min-height:96px}
+.dtile.td{border:2px solid var(--pr)}.dtile .dw{font-weight:800;color:var(--pr);font-size:14px}.dtile .dd{font-size:12.5px;color:var(--mu)}
+.dtile .dt{font-weight:800;font-size:15px;margin-top:auto;color:var(--ok)}.dtile .dc{font-size:11.5px;color:var(--mu)}
+#afsRep{position:fixed;inset:0;z-index:70;background:#fff;color:#111;overflow:auto;-webkit-overflow-scrolling:touch;font:14px Tajawal,system-ui,sans-serif}
+#afsRep .rbar{position:sticky;top:0;display:flex;gap:6px;flex-wrap:wrap;padding:calc(8px + env(safe-area-inset-top)) 10px 8px;background:#12474a;z-index:2}
+#afsRep .rbar select{width:auto;margin:0;flex:1;min-width:130px;background:#fff;color:#111}#afsRep .rbar button{background:#ffffff22;color:#fff;border:0}
+#afsRep .rpage{max-width:780px;margin:0 auto;padding:18px 16px 40px}#afsRep h1{font-size:20px;margin:0;color:#12474a}#afsRep h3{margin:18px 0 6px;font-size:15px;color:#12474a}
+#afsRep table{width:100%;border-collapse:collapse;margin:8px 0}#afsRep th,#afsRep td{border:1px solid #cfc6b2;padding:6px 7px;text-align:start;vertical-align:top}
+#afsRep th{background:#f1ebdd}#afsRep tfoot td{font-weight:800;background:#e8f1ee}#afsRep .num{white-space:nowrap;text-align:end}#afsRep .sm{color:#666;font-size:12px}
+#afsRep .kpi{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}#afsRep .kpi div{border:1px solid #cfc6b2;border-radius:10px;padding:8px;text-align:center}#afsRep .kpi b{display:block;font-size:17px;color:#12474a}
+@media print{@page{size:A4;margin:12mm}html,body{background:#fff!important;padding:0!important}body>*:not(#afsRep){display:none!important}#afsRep{position:static;overflow:visible}#afsRep .np{display:none!important}#afsRep .rpage{padding:0;max-width:none}#afsRep tr{break-inside:avoid}}`;document.head.appendChild(st)}
+const repText=(m,T)=>{const G=[...groupDays(T)].reverse();return`🧾 ${LT('تقرير المشتريات','Shopping report')} – ${mlabel(m)}\n`+G.map(([k,it])=>`${k} ${wday(k)}: ${fs(sumBy(it))}`).join('\n')+`\n${LT('المجموع الكلي','Grand total')}: ${fs(sumBy(T))}`};
+const repSheet=m=>{const B=boughtList(),months=[...new Set(B.map(t=>mkey(dkey(t.boughtAt||t.at))))].sort().reverse();if(!months.length)return toast(LT('لا توجد مشتريات','No purchases'));if(!months.includes(m))m=months[0];
+ const T=B.filter(t=>mkey(dkey(t.boughtAt||t.at))===m),G=[...groupDays(T)].reverse(),tot=sumBy(T),by=shopBy&&(F.members||[]).some(x=>x.email===shopBy)?shopBy:'',old=document.getElementById('afsRep');if(old)old.remove();
+ const cell=o=>Object.entries(o).filter(([,v])=>v).map(([c,v])=>`${money(Math.round(v*100)/100)} ${esc(c)}`).join('<br>')||'0';
+ const r=document.createElement('div');r.id='afsRep';r.dir=L.lang==='en'?'ltr':'rtl';
+ r.innerHTML=`<div class="rbar np"><button id="rx">✕</button><select id="rm">${months.map(x=>`<option value="${x}" ${x===m?'selected':''}>${esc(mlabel(x))}</option>`).join('')}</select><button id="rp">🖨 ${LT('طباعة / حفظ PDF','Print / Save PDF')}</button><button id="rs">↗ ${LT('مشاركة','Share')}</button></div>
+ <div class="rpage"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;border-bottom:3px solid #12474a;padding-bottom:8px"><div><h1>${LT('تقرير المشتريات الشهري','Monthly shopping report')}</h1><div style="font-size:16px;font-weight:700;margin-top:3px">${esc(mlabel(m))}</div>${by?`<div class="sm">${LT('مقدّم الطلب','Requested by')}: <span translate="no">${esc(nm(by))}</span></div>`:''}</div><div class="sm" style="text-align:end"><b translate="no">${esc(bname())}</b><br>${LT('تاريخ الإصدار','Issued')}: ${new Date().toLocaleString(loc(),{dateStyle:'medium',timeStyle:'short',hourCycle:'h23'})}</div></div>
+ <div class="kpi"><div><b>${G.length}</b>${LT('أيام الشراء','Shopping days')}</div><div><b>${T.length}</b>${LT('عدد المواد','Items')}</div><div><b translate="no">${cell(tot)}</b>${LT('المجموع الكلي','Grand total')}</div></div>
+ <h3>${LT('الصرفيات اليومية','Daily spending')}</h3><table><thead><tr><th>${LT('التاريخ','Date')}</th><th>${LT('اليوم','Day')}</th><th>${LT('المواد','Items')}</th><th class="num">${LT('المجموع','Total')}</th></tr></thead>
+ <tbody>${G.map(([k,it])=>`<tr><td translate="no" dir="ltr" style="text-align:start">${k}</td><td>${esc(wday(k))}</td><td>${it.length}</td><td class="num" translate="no">${cell(sumBy(it))}</td></tr>`).join('')}</tbody>
+ <tfoot><tr><td colspan="2">${LT('المجموع الكلي للشهر','Month grand total')}</td><td>${T.length}</td><td class="num" translate="no">${cell(tot)}</td></tr></tfoot></table>
+ <h3>${LT('تفاصيل المشتريات','Purchase details')}</h3>${G.map(([k,it])=>`<table><thead><tr><th colspan="4">${esc(wday(k))} · <span translate="no" dir="ltr">${k}</span></th></tr><tr><th>${LT('المادة','Item')}</th><th>${LT('الكمية','Qty')}</th><th>${LT('اشتراه','Bought by')}</th><th class="num">${LT('السعر','Price')}</th></tr></thead><tbody>${it.slice().sort((a,b)=>(a.boughtAt||0)-(b.boughtAt||0)).map(t=>`<tr><td translate="no">${esc(t.title)}${t.de?` <span class="sm" dir="ltr">(${esc(t.de)})</span>`:''}</td><td>${t.qty||1}</td><td translate="no">${esc(nm(t.boughtBy))} <span class="sm">${hhmm(t.boughtAt)}</span></td><td class="num" translate="no">${money(t.price)} ${esc(t.pcur||tcur(t))}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="3">${LT('مجموع اليوم','Day total')}</td><td class="num" translate="no">${cell(sumBy(it))}</td></tr></tfoot></table>`).join('')}
+ <p class="sm" style="margin-top:14px">${LT('الأسعار هي الأسعار الفعلية المسجلة عند الشراء (بعد آخر تعديل). العملات المختلفة تُجمع كلٌّ على حدة.','Prices are the actual recorded purchase prices (after the latest edit). Different currencies are totalled separately.')}</p></div>`;
+ document.body.appendChild(r);const ot=document.title;
+ r.querySelector('#rx').onclick=()=>r.remove();r.querySelector('#rm').onchange=e=>repSheet(e.target.value);
+ r.querySelector('#rp').onclick=()=>{document.title=(L.lang==='en'?'Shopping report ':'تقرير المشتريات ')+m;const back=()=>{document.title=ot;removeEventListener('afterprint',back)};addEventListener('afterprint',back);window.print()};
+ r.querySelector('#rs').onclick=async()=>{const txt=repText(m,T);if(navigator.share){try{await navigator.share({text:txt})}catch(_){}}else window.open('https://wa.me/?text='+encodeURIComponent(txt),'_blank')}};
+window.afsReport=repSheet;
 
 /* ---------- price list (catalog) ---------- */
 const catSet=(d,n,patch)=>{d.cat=d.cat||[];const k=norm(n);let e=d.cat.find(x=>norm(x.n)===k);if(!e){e={id:uid(),n};d.cat.push(e)}Object.assign(e,patch);if('p' in patch){e.at=Date.now();e.by=me}};
@@ -73,12 +134,12 @@ todo=function(){const g=gate();if(g)return g;const all=F.todos||[],by=shopBy&&(F
  const person=by?(()=>{const mine=all.filter(t=>t.by===by),bt=mine.filter(t=>t.status==='bought').length;return`<div class="card"><div class="row"><b translate="no">${esc(nm(by))}</b><span class="mu">${LT(`${mine.length} طلب · ${mine.length-bt} قيد الشراء · ${bt} تم شراؤها`,`${mine.length} requests · ${mine.length-bt} open · ${bt} bought`)}</span></div>${by!==me?`<button id="msgBy" style="width:100%;margin-top:8px">${LT('✉ إرسال إشعار إلى ','✉ Send a notification to ')}<span translate="no">${esc(nm(by))}</span></button>`:''}</div>`})():'';
  let body;
  if(shopF==='prices')body=priceListHtml();
- else if(shopF==='done'){const B=base.filter(t=>t.status==='bought'&&Q(t)).sort((a,b)=>(b.boughtAt||0)-(a.boughtAt||0)),G=new Map();B.forEach(t=>{const k=dkey(t.boughtAt||t.at);if(!G.has(k))G.set(k,[]);G.get(k).push(t)});body=[...G].map(([k,it])=>dayCard(k,it)).join('')||'<p class="mu">لا توجد أغراض.</p>'}
+ else if(shopF==='done')body=histHtml(base.filter(t=>t.status==='bought'&&Q(t)));
  else body=base.filter(t=>shopF==='all'?true:shopF==='mine'?t.status!=='bought'&&t.as===me:t.status!=='bought').filter(Q).sort((a,b)=>b.at-a.at).map(card).join('')||'<p class="mu">لا توجد أغراض.</p>';
- return`<div class="card">${ln('السعر المتوقع',S.e)}${ln('المصروف فعلياً',S.a)}${ln('المجموع الحالي',S.c)}${dv.length?`<div class="row"><span class="mu">الفرق عن المتوقع (للمشتريات المنجزة)</span><b translate="no" class="${dcl}">${fsd(DS)}</b></div>`:''}${today.length?`<div class="row doc" id="goToday" style="border-top:1px dashed var(--bd);margin-top:6px;padding-top:6px"><span class="mu">${LT('مشتريات اليوم','Bought today')} (${today.length}) ›</span><b translate="no" class="ok">${fs(sumBy(today))}</b></div>`:''}</div>
+ return`<div class="card">${ln('السعر المتوقع',S.e)}${ln('المصروف فعلياً',S.a)}${ln('المجموع الحالي',S.c)}${dv.length?`<div class="row"><span class="mu">الفرق عن المتوقع (للمشتريات المنجزة)</span><b translate="no" class="${dcl}">${fsd(DS)}</b></div>`:''}${base.some(t=>t.status==='bought')?`<div class="row doc" id="goToday" style="border-top:1px dashed var(--bd);margin-top:6px;padding-top:6px"><span class="mu">🧾 ${LT('تاريخ الشراء (المشتريات السابقة)','Purchase history')} ›</span><b translate="no" class="ok">${today.length?LT('اليوم: ','Today: ')+fs(sumBy(today)):''}</b></div>`:''}</div>
  <div class="fl" style="margin-bottom:6px"><button class="p" id="nt">＋ إضافة غرض</button><button id="ntl">${LT('☑ من قائمة الأسعار','☑ From price list')}</button></div>
  <div class="mu">مقدّم الطلب</div><select id="shopBy" aria-label="مقدّم الطلب"><option value="">كل مقدّمي الطلبات</option>${(F.members||[]).map(m=>`<option value="${esc(m.email)}" ${m.email===by?'selected':''} translate="no">${esc(m.name)} (${all.filter(t=>t.by===m.email).length})</option>`).join('')}</select>${person}
- <div class="chips">${[['open','قيد الشراء'],['mine','مكلّف بها لي'],['done',LT('المشتريات حسب اليوم','Purchases by day')],['prices',LT('📋 قائمة الأسعار','📋 Price list')],['all','الكل']].map(([k,l])=>`<button class="${shopF===k?'on':''}" data-f="${k}">${l}</button>`).join('')}</div>
+ <div class="chips">${[['open','قيد الشراء'],['mine','مكلّف بها لي'],['done',LT('🧾 تاريخ الشراء','🧾 Purchase history')],['prices',LT('📋 قائمة الأسعار','📋 Price list')],['all','الكل']].map(([k,l])=>`<button class="${shopF===k?'on':''}" data-f="${k}">${l}</button>`).join('')}</div>
  ${srch('sq',sq,shopF==='prices'?LT('بحث بالعربي أو الألماني…','Search in Arabic or German…'):'بحث…')}${body}`};
 
 /* ---------- new item / pick from list ---------- */
@@ -102,9 +163,9 @@ const pickSheet=()=>{const C=catalog();if(!C.length)return toast(LT('قائمة 
  q('#s').onclick=()=>{if(!sel.size)return toast(LT('اختر مادة واحدة على الأقل','Select at least one product'));const as=q('#as').value,now=Date.now(),items=C.filter(e=>sel.has(e.k)).map((e,i)=>({id:uid(),title:e.n,de:e.de||'',qty:1,est:+e.p||0,cur:e.c||locCur(),note:'',as,ph:[],cm:[],by:me,at:now+i,status:'open'})),tot={};items.forEach(t=>tot[t.cur]=(tot[t.cur]||0)+t.est);const names=items.map(t=>t.title).join(LT('، ',', '));o.remove();
   mut(d=>items.forEach(t=>d.todos.push(t)),{k:'add',ref:items[0].id,a:[nm(me),names,fs(tot)],to:others(as?[as]:[])},...(as&&as!==me?[{k:'assign',ref:items[0].id,a:[nm(me),names],to:[as]}]:[]))}};
 const catEdit=k=>{const e=k?catalog().find(x=>x.k===k):null,o=sheet(`<h2 translate="no">${e?esc(e.n):LT('مادة جديدة','New product')}</h2>${e?'':`<input id="cn" placeholder="${LT('الاسم','Name')}">`}<input id="cd" dir="ltr" lang="de" placeholder="${LT('الاسم بالألمانية','German name')}" value="${esc(e&&e.de||'')}"><div class="row"><input id="cp" inputmode="decimal" placeholder="${LT('السعر','Price')}" value="${e&&e.p||''}">${curSel2('cc2',e&&e.c||locCur())}</div>
- ${e?`<p class="mu">${srcTxt(e)}${e.at?' · '+dshort(e.at):''}</p>`:''}<button class="p" id="s" style="width:100%">حفظ</button>${e?`<button id="ad" style="width:100%;margin-top:8px">${LT('＋ إضافة طلب شراء','＋ Add purchase request')}</button>`:''}${e&&adm()?`<button class="e" id="dl" style="width:100%;margin-top:8px">${LT('إزالة من القائمة','Remove from list')}</button>`:''}`),q=s=>o.querySelector(s);
+ ${e?`<p class="mu">${srcTxt(e)}${e.at?' · '+dshort(e.at):''}</p>`:''}<label class="row" style="justify-content:flex-start;margin:4px 0 8px"><input type="checkbox" id="capply" checked style="width:20px;height:20px;margin:0 0 0 8px;flex:none"><span class="mu">${LT('تحديث السعر المتوقع لكل الطلبات المفتوحة بنفس الاسم','Also update the expected price of open requests with the same name')}</span></label><button class="p" id="s" style="width:100%">حفظ</button>${e?`<button id="ad" style="width:100%;margin-top:8px">${LT('＋ إضافة طلب شراء','＋ Add purchase request')}</button>`:''}${e&&adm()?`<button class="e" id="dl" style="width:100%;margin-top:8px">${LT('إزالة من القائمة','Remove from list')}</button>`:''}`),q=s=>o.querySelector(s);
  q('#s').onclick=()=>{const n=e?e.n:q('#cn').value.trim();if(!n)return toast(LT('اكتب الاسم','Enter the name'));const pv=q('#cp').value.trim(),p=pv?num(pv):null,c=q('#cc2').value;if(pv&&(isNaN(p)||p<0))return toast(LT('السعر غير صحيح','Invalid price'));
-  const patch={de:q('#cd').value.trim(),hide:false};if(p!=null&&(!e||p!==e.p||c!==e.c)){patch.p=p;patch.c=c}o.remove();mut(d=>catSet(d,n,patch)).then(ok=>ok&&toast(LT('تم حفظ السعر في القائمة','Saved in the price list')))};
+  const patch={de:q('#cd').value.trim(),hide:false};if(p!=null&&(!e||p!==e.p||c!==e.c)){patch.p=p;patch.c=c}const ap=q('#capply').checked&&'p' in patch,kk=norm(n);let cnt=0;o.remove();mut(d=>{catSet(d,n,patch);if(ap)(d.todos||[]).forEach(t=>{if(t.status!=='bought'&&norm(t.title)===kk&&(+t.est!==patch.p||tcur(t)!==patch.c)){(t.hist=t.hist||[]).push({at:Date.now(),by:me,f:'est',o:+t.est||0,oc:tcur(t),n:patch.p,nc:patch.c});t.est=patch.p;t.cur=patch.c;cnt++}})}).then(ok=>ok&&toast(LT('تم حفظ السعر في القائمة','Saved in the price list')+(cnt?LT(` · حُدّث ${cnt} طلب مفتوح`,` · ${cnt} open request(s) updated`):'')))};
  const ad=q('#ad');if(ad)ad.onclick=()=>{o.remove();newItemSheet(e)};const dl=q('#dl');if(dl)dl.onclick=()=>{if(!confirm(LT('إزالة هذه المادة من قائمة الأسعار؟','Remove this product from the price list?')))return;o.remove();mut(d=>catSet(d,e.n,{hide:true}))}};
 
 /* ---------- buy / price edit with correct decimals ---------- */
@@ -129,6 +190,7 @@ bindTodo=function(){document.querySelectorAll('[data-clr]').forEach(b=>b.onclick
  const sbBy=$('#shopBy');if(sbBy)sbBy.onchange=e=>{shopBy=e.target.value;if(shopBy&&shopF==='open')shopF='all';render()};const mb=$('#msgBy');if(mb)mb.onclick=()=>msgSheet([shopBy]);
  document.querySelectorAll('[data-pr]').forEach(b=>b.onclick=e=>{e.stopPropagation();priceSheet(b.dataset.pr)});
  const nt=$('#nt');if(!nt)return;nt.onclick=()=>newItemSheet();$('#ntl').onclick=pickSheet;const gt=$('#goToday');if(gt)gt.onclick=()=>{shopF='done';sq='';render()};
+ document.querySelectorAll('[data-day]').forEach(b=>b.onclick=()=>daySheet(b.dataset.day));document.querySelectorAll('[data-rep]').forEach(b=>b.onclick=()=>repSheet(b.dataset.rep));
  const cn=$('#catNew');if(cn)cn.onclick=()=>catEdit('');const cp=$('#catPick');if(cp)cp.onclick=pickSheet;
  document.querySelectorAll('[data-cadd]').forEach(b=>b.onclick=()=>newItemSheet(catalog().find(e=>e.k===b.dataset.cadd)||{}));document.querySelectorAll('[data-ced]').forEach(b=>b.onclick=()=>catEdit(b.dataset.ced));
  document.querySelectorAll('[data-dsh]').forEach(b=>b.onclick=async e=>{e.stopPropagation();const k=b.dataset.dsh,it=(F.todos||[]).filter(t=>t.status==='bought'&&dkey(t.boughtAt||t.at)===k&&(!shopBy||t.by===shopBy)),txt=dayText(k,it);if(navigator.share){try{await navigator.share({text:txt})}catch(_){}}else window.open('https://wa.me/?text='+encodeURIComponent(txt),'_blank')});
@@ -142,12 +204,12 @@ bindTodo=function(){document.querySelectorAll('[data-clr]').forEach(b=>b.onclick
 /* ---------- settings: restart + currency by location ---------- */
 const hardRestart=async()=>{toast(LT('جارٍ إعادة التشغيل والتحديث…','Restarting and updating…'));try{const r=navigator.serviceWorker&&await navigator.serviceWorker.getRegistration();if(r){await r.update().catch(()=>{});if(r.waiting)r.waiting.postMessage('skip')}const k=await caches.keys();await Promise.all(k.map(x=>caches.delete(x)))}catch(_){}setTimeout(()=>location.reload(),400)};
 window.afsRestart=hardRestart;
-const extraSet=()=>{const m=curMode(),lc=locCountry();return`<div class="card"><b>${LT('إعادة التشغيل والتحديث','Restart & update')}</b><p class="mu">${LT('يغلق التطبيق ويعيد فتحه بآخر نسخة منشورة (يمسح النسخة المخزنة على الجهاز فقط).','Closes and reopens the app with the latest published version (clears only the cached copy on this device).')}</p><button class="p" id="hardRs" style="width:100%">⟳ ${LT('إعادة التشغيل والتحديث','Restart & update')}</button><p class="mu" style="margin:6px 0 0">v40</p></div>
+const extraSet=()=>{const m=curMode(),lc=locCountry();return`<div class="card"><b>${LT('إعادة التشغيل والتحديث','Restart & update')}</b><p class="mu">${LT('يغلق التطبيق ويعيد فتحه بآخر نسخة منشورة (يمسح النسخة المخزنة على الجهاز فقط).','Closes and reopens the app with the latest published version (clears only the cached copy on this device).')}</p><button class="p" id="hardRs" style="width:100%">⟳ ${LT('إعادة التشغيل والتحديث','Restart & update')}</button><p class="mu" style="margin:6px 0 0">v41</p></div>
  <div class="card"><b>${LT('العملة حسب الموقع','Currency by location')}</b><p class="mu">${LT('الموقع','Location')}: <b translate="no">${esc(cName(lc.c))}</b> (${lc.src==='gps'?'GPS':LT('المنطقة الزمنية','time zone')}) → ${LT('العملة','currency')} <b translate="no">${esc(locCur())}</b></p>
  <div class="seg2"><button data-cmode="auto" class="${m==='auto'?'on':''}">${LT('تلقائي','Automatic')}</button><button data-cmode="manual" class="${m==='manual'?'on':''}">${LT('يدوي','Manual')}</button></div>${m==='manual'?curSel2('cmv',localStorage.afsCurManual||DEFC()):`<button id="locNow" style="width:100%">📍 ${LT('تحديد الموقع الآن','Detect location now')}</button>`}
  <p class="mu">${LT('ألمانيا ← يورو، العراق ← دينار عراقي. تبقى العملة قابلة للتغيير في كل غرض. هذا الإعداد خاص بهذا الجهاز.','Germany → EUR, Iraq → IQD. You can still change it per item. This setting is per device.')}</p></div>`};
 const _settings=settings;settings=function(){const h=_settings(),i=h.indexOf('<div class="card"><b>اللغة</b>');return i>=0?h.slice(0,i)+extraSet()+h.slice(i):extraSet()+h};
 const _bindSet=bindSet;bindSet=function(){_bindSet();const r=$('#hardRs');if(r)r.onclick=hardRestart;document.querySelectorAll('[data-cmode]').forEach(b=>b.onclick=()=>{localStorage.afsCurMode=b.dataset.cmode;if(b.dataset.cmode==='auto'){lastLoc=0;autoLoc()}render()});
  const mv=$('#cmv');if(mv)mv.onchange=e=>{localStorage.afsCurManual=e.target.value;render()};const ln=$('#locNow');if(ln)ln.onclick=async()=>{ln.disabled=true;ln.textContent='…';const c=await detectLoc();toast(c?LT('الموقع: ','Location: ')+cName(c.toUpperCase())+' → '+locCur():LT('تعذر تحديد الموقع، تُستخدم المنطقة الزمنية.','Could not get the location; using the time zone.'));render()}};
-try{if(typeof weatherHtml==='function'){const _weatherHtml=weatherHtml;weatherHtml=function(){return String(_weatherHtml.apply(this,arguments)).replace('· v39','· v40')}}}catch(_){}
+try{if(typeof weatherHtml==='function'){const _weatherHtml=weatherHtml;weatherHtml=function(){return String(_weatherHtml.apply(this,arguments)).replace('· v39','· v41')}}}catch(_){}
 }

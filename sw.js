@@ -1,6 +1,6 @@
-const C='afs-family-v40',F=['./','index.html','manifest.json','icon-192.png','icon-512.png','shop-plus.js'];
+const C='afs-family-v41',F=['./','index.html','manifest.json','icon-192.png','icon-512.png','shop-plus.js'];
 const ADDON='<script src="shop-plus.js"></script>';
-/* adds the v40 shopping add-on to index.html if the line is missing */
+/* adds the v41 shopping add-on to index.html if the line is missing */
 async function inject(r){if(!r)return r;const ct=r.headers.get('content-type')||'';if(!/html/.test(ct))return r;const t=await r.text();
  return new Response(t.includes('shop-plus.js')?t:t.replace(/<\/body>/i,ADDON+'\n</body>'),{status:r.status,statusText:r.statusText,headers:(()=>{const h=new Headers(r.headers);h.delete('content-length');h.delete('content-encoding');h.set('Content-Type','text/html; charset=utf-8');return h})()})}
 self.addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>Promise.all(F.map(u=>c.add(u).catch(()=>{})))).then(()=>self.skipWaiting())));
