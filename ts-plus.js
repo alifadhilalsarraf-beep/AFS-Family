@@ -1,13 +1,16 @@
-/* AFS Family v43 – Timesheet add-on (ts-plus.js)
+/* AFS Family v45 – Timesheet add-on (ts-plus.js)
    Archive and calculation of working hours, merged from "AFS Timesheet" (ts-v6) without approvals,
    requests, schedules or a separate server. Same engine: 8 h/day × 5 days + 30 min break, monthly target
    (default 160 h), overtime carried over month to month, shortfalls covered from the overtime balance,
    annual / compensatory / sick leave, German public holidays by state.
+   v45: weekly-hours model (daily share = weekly/5, monthly target = Mon–Fri days × share), weekly breakdown under each month
+        (required / carried balance / credited / remaining / balance), closing times (19:00, Friday 18:00) with minutes locked
+        to :00 at the closing hour, German Working Hours Act (ArbZG) checks §3 §4 §5 §9 and BUrlG minimum leave hint.
    v44: break checkbox (08:00–16:30 with / 08:00–16:00 without), multi-day selection with the same times, tidy date fields.
    v43: own bottom tab "التايم شيت", quick "register today" on the home banner, even icon sizes.
    Data: AM_Timesheet.json in the AFS Family data folder on Google Drive. */
 (()=>{'use strict';if(window.__afsTS)return;window.__afsTS=1;
-try{document.querySelector('meta[name=app-version]').setAttribute('content','v44')}catch(_){}
+try{document.querySelector('meta[name=app-version]').setAttribute('content','v45')}catch(_){}
 /* ================= utils ================= */
 const pad=n=>String(n).padStart(2,'0'),ymd=(y,m,d)=>y+'-'+pad(m)+'-'+pad(d);
 const s2d=s=>new Date(+s.slice(0,4),+s.slice(5,7)-1,+s.slice(8,10),12),d2s=d=>ymd(d.getFullYear(),d.getMonth()+1,d.getDate());
@@ -23,11 +26,15 @@ const mtitle=m=>fmt({month:'long',year:'numeric'}).format(s2d(mFirst(m))),dlong=
 const dshort=s=>iso(fmt({day:'numeric',month:'short'}).format(s2d(s))),dfull=s=>iso(fmt({day:'numeric',month:'short',year:'numeric'}).format(s2d(s))),wdn=s=>fmt({weekday:'short'}).format(s2d(s)),wdl=s=>fmt({weekday:'long'}).format(s2d(s));
 const rng=(a,b)=>dshort(a)+(b&&b!==a?' → '+dshort(b):'');
 const X=(a,e)=>LT(a,e),ic=(e,cls)=>`<span class="ic${cls?' '+cls:''}" aria-hidden="true">${e}</span>`;
-function tsel(id,v){const[h,m]=(v||'08:00').split(':').map(Number),mins=[...new Set([...Array(12)].map((_,i)=>i*5).concat(m))].sort((a,b)=>a-b);
- return`<div class="tsel" id="${id}"><select data-hh aria-label="HH">${[...Array(24)].map((_,i)=>`<option ${i===h?'selected':''}>${pad(i)}</option>`).join('')}</select><b>:</b><select data-mm aria-label="MM">${mins.map(i=>`<option ${i===m?'selected':''}>${pad(i)}</option>`).join('')}</select></div>`}
+const mmOpts=(h,m,max)=>{let L=[...new Set([...Array(12)].map((_,i)=>i*5).concat(m))].sort((a,b)=>a-b);if(max&&h===+max.slice(0,2))L=L.filter(x=>x<=+max.slice(3,5));if(!L.includes(m))m=L[L.length-1];return L.map(i=>`<option ${i===m?'selected':''}>${pad(i)}</option>`).join('')};
+/* max = closing time: hours after it are hidden and at the closing hour only the allowed minutes (e.g. 19 → :00) remain */
+function tsel(id,v,max){v=v||'08:00';if(max&&tmn(v)>tmn(max))v=max;const[h,m]=v.split(':').map(Number),mh=max?+max.slice(0,2):23;
+ return`<div class="tsel" id="${id}"${max?` data-max="${max}"`:''}><select data-hh aria-label="HH">${[...Array(mh+1)].map((_,i)=>`<option ${i===h?'selected':''}>${pad(i)}</option>`).join('')}</select><b>:</b><select data-mm aria-label="MM">${mmOpts(h,m,max)}</select></div>`}
+const fixMM=b=>{const max=b&&b.dataset.max;if(!max)return;const mm=b.querySelector('[data-mm]');mm.innerHTML=mmOpts(+b.querySelector('[data-hh]').value,+mm.value,max)};
+document.addEventListener('change',e=>{const t=e.target;if(t&&t.matches&&t.matches('.tsel[data-max] [data-hh]'))fixMM(t.closest('.tsel'))},true);
 const tval=(root,id)=>{const b=root.querySelector('#'+id);return b?b.querySelector('[data-hh]').value+':'+b.querySelector('[data-mm]').value:''};
 const BRK=30,mn2t=n=>{n=((n%1440)+1440)%1440;return pad(Math.floor(n/60))+':'+pad(n%60)};
-function tset(root,id,v){const b=root.querySelector('#'+id);if(!b)return;const[h,m]=v.split(':');b.querySelector('[data-hh]').value=h;const mm=b.querySelector('[data-mm]');if(![...mm.options].some(o=>o.value===m)){const o=document.createElement('option');o.textContent=m;mm.appendChild(o)}mm.value=m}
+function tset(root,id,v){const b=root.querySelector('#'+id);if(!b)return;const max=b.dataset.max;if(max&&tmn(v)>tmn(max))v=max;const[h,m]=v.split(':');b.querySelector('[data-hh]').value=h;if(max){b.querySelector('[data-mm]').innerHTML=mmOpts(+h,+m,max);return}const mm=b.querySelector('[data-mm]');if(![...mm.options].some(o=>o.value===m)){const o=document.createElement('option');o.textContent=m;mm.appendChild(o)}mm.value=m}
 const brkBox=(id,on,short)=>`<label class="chk${short?' sm':''}"><input type="checkbox" ${id?`id="${id}"`:'data-b'} ${on?'checked':''}><span>${short?X('استراحة','Break'):X('يوجد استراحة (30 دقيقة)','Break (30 min)')}</span></label>`;
 /* ticking the break adds 30 min to the end time, unticking removes them (08:00–16:30 ⇄ 08:00–16:00); both times stay editable */
 function brkWire(root,cb,sId,eId,after){cb.addEventListener('change',()=>{tset(root,eId,mn2t(tmn(tval(root,eId))+(cb.checked?BRK:-BRK)));if(after)after()})}
@@ -35,8 +42,8 @@ const dIn=(type,id,v)=>`<div class="dI">${ic('📅')}<input type="${type}" id="$
 const fld=(l,inner)=>`<label class="fld"><span>${l}</span>${inner}</label>`;
 /* ================= storage ================= */
 const TSN='AM_Timesheet.json';let TS=null,tsFid=null,tsSnap='',tsLoading=null,tsAt=0,tsVER=0,tsErr='';
-const DEFCFG={start:'08:00',end:'16:30',brk:30,monthly:160,state:'HE',ded:'bank_first'};
-const tsNorm=j=>{j=j&&typeof j==='object'?j:{};j.v=1;j.cfg=Object.assign({},DEFCFG,j.cfg||{});j.people=j.people||{};j.att=j.att||{};j.leaves=Array.isArray(j.leaves)?j.leaves:[];return j};
+const DEFCFG={start:'08:00',end:'16:30',brk:30,weekly:40,close:'19:00',closeF:'18:00',state:'HE',ded:'bank_first'};
+const tsNorm=j=>{j=j&&typeof j==='object'?j:{};j.v=1;const c0=j.cfg||{};j.cfg=Object.assign({},DEFCFG,c0);if(c0.weekly==null&&+c0.monthly>0)j.cfg.weekly=r2(c0.monthly/4);j.people=j.people||{};j.att=j.att||{};j.leaves=Array.isArray(j.leaves)?j.leaves:[];return j};
 async function tsLoad(force){if(!dfolder())throw new Error(X('لم يُحدد مجلد قاعدة البيانات','No database folder'));if(tsLoading)return tsLoading;if(!force&&TS&&Date.now()-tsAt<20000)return TS;
  tsLoading=(async()=>{if(!tsFid){const r=(await(await api(D+'?supportsAllDrives=true&includeItemsFromAllDrives=true&fields=files(id,name)&q='+encodeURIComponent(`'${dfolder()}' in parents and trashed=false and name='${TSN}'`),{cache:'no-store'})).json()).files||[];tsFid=r[0]?r[0].id:null}
   const j=tsFid?await(await api(D+'/'+tsFid+'?alt=media',{cache:'no-store'})).json():{};TS=tsNorm(j);tsSnap=tsFid?JSON.stringify(TS):'';tsAt=Date.now();tsVER++;tsErr='';return TS})().catch(e=>{tsErr=String(e&&e.message||e);throw e}).finally(()=>tsLoading=null);return tsLoading}
@@ -70,10 +77,23 @@ const isWork=s=>dow(s)<5&&!hName(s);
 const C=()=>TS.cfg,DAY=()=>tmn(C().end)-tmn(C().start)-C().brk;
 const span=(s,e,b)=>{const a=tmn(s);let z=tmn(e);if(z<a)z+=1440;return Math.max(0,z-a-(b==null?C().brk:b))};
 const prof=id=>TS&&TS.people[id]||null,tStart=p=>p&&p.trackFrom?mFirst(p.trackFrom):'';
-const reqM=p=>!p?+C().monthly:(+p.mH||(+p.wH?p.wH*4:+C().monthly));
-const isPart=p=>reqM(p)<+C().monthly;
-const dayMin=p=>Math.min(DAY(),Math.round(reqM(p)*3));
-const hConflict=(w,m)=>w>0&&m>0&&(m<w-1e-9||m>w*4+1e-9);
+/* weekly model: required hours per week (person, else the global setting) spread over Mon–Fri */
+const reqW=p=>(p&&(+p.wH||(+p.mH?r2(p.mH/4):0)))||+C().weekly||40;
+const dayMin=p=>Math.round(reqW(p)*12);
+const monthReq=(p,m)=>{const st=tStart(p);return daysR(mFirst(m),mLast(m)).filter(d=>dow(d)<5&&(!st||d>=st)).length*dayMin(p)};
+const closeOf=d=>(d&&dow(d)===4?C().closeF:C().close)||'23:55',clampT=(v,max)=>max&&tmn(v)>tmn(max)?max:v;
+/* German Working Hours Act (ArbZG) checks for one logged day */
+function law(id,d,a){const W=[];if(!a||!a.s||!a.e)return W;let g=tmn(a.e)-tmn(a.s);if(g<0)g+=1440;const b=+a.b||0,net=Math.max(0,g-b);
+ if(net>600)W.push(['er','§3 ArbZG',X('أكثر من 10 ساعات عمل في اليوم (الحد الأقصى القانوني)','More than 10 h of work in a day (legal maximum)')]);
+ else if(net>480)W.push(['wt','§3 ArbZG',X('أكثر من 8 ساعات: مسموح حتى 10 فقط إذا بقي المعدل 8 ساعات يومياً خلال 6 أشهر','Over 8 h: allowed up to 10 h only if the average stays at 8 h a day over 6 months')]);
+ const need=net>540?45:net>360?30:0;if(b<need)W.push(['er','§4 ArbZG',X(`${clean(hm(net))} عمل تتطلب استراحة لا تقل عن ${need} دقيقة`,`${clean(hm(net))} of work requires a break of at least ${need} min`)]);
+ if(id&&d){const rest=(e,s2)=>tmn(s2)+1440-tmn(e),pv=attAt(id,addD(d,-1)),nx=attAt(id,addD(d,1));
+  if(pv&&rest(pv.e,a.s)<660)W.push(['er','§5 ArbZG',X('أقل من 11 ساعة راحة بعد دوام اليوم السابق','Less than 11 h rest after the previous day')]);
+  if(nx&&rest(a.e,nx.s)<660)W.push(['er','§5 ArbZG',X('أقل من 11 ساعة راحة قبل دوام اليوم التالي','Less than 11 h rest before the next day')])}
+ if(d&&(dow(d)===6||hName(d)))W.push(['wt','§9 ArbZG',X('عمل يوم أحد أو عطلة رسمية: مسموح فقط ضمن الاستثناءات (مثل الصيدليات) مع يوم راحة بديل','Work on a Sunday/public holiday: only allowed under exceptions (e.g. pharmacies) with a substitute rest day')]);
+ return W}
+const lawHtml=W=>W.map(([c,s2,t])=>`<div class="box ${c} lw"><b>${s2}</b> · ${t}</div>`).join('');
+const lawBad=(id,d,a)=>law(id,d,a).some(w=>w[0]==='er');
 const ORDER={bank_first:['comp','annual'],annual_first:['annual','comp'],annual:['annual'],bank:['comp']};
 function allocate(type,list,al,bankMin,policy,dm){const kinds={},n={annual:0,comp:0,unpaid:0,sick:0};dm=dm||DAY();
  if(type==='sick'){list.forEach(d=>{kinds[d]='sick';n.sick++});return{kinds,...n}}
@@ -87,11 +107,11 @@ const leaveAt=(id,d)=>{fresh();return(IDX[id]||{})[d]},attAt=(id,d)=>(TS.att[id]
 function dayInfo(id,d){const p=prof(id);if(!p||(tStart(p)&&d<tStart(p)))return{k:'pre',min:0};const DM=dayMin(p),h=hName(d),we=dow(d)>=5,lv=leaveAt(id,d),a=attAt(id,d);
  if(lv&&!we&&!h)return{k:lv.k,min:lv.k==='unpaid'?0:DM,lv:lv.l};
  if(a){const min=span(a.s,a.e,a.b);return{k:min>=DM?'work':'short',min,a}}
- if(h&&!we)return{k:'hol',min:isPart(p)?0:DM,h};
+ if(h&&!we)return{k:'hol',min:DM,h};
  if(we)return{k:'we',min:0};
- if(!isPart(p)&&d<today())return{k:'absent',min:0};
+ if(d<today())return{k:'absent',min:0};
  return{k:'none',min:0}}
-function monthStat(id,m){fresh();const key=id+'|'+m+'|'+today();if(MS[key])return MS[key];const p=prof(id)||{},pre=!p.trackFrom||m<p.trackFrom,req=pre?0:reqM(p)*60;let cr=0,lost=0;const n={work:0,short:0,absent:0,annual:0,comp:0,sick:0,hol:0,unpaid:0};
+function monthStat(id,m){fresh();const key=id+'|'+m+'|'+today();if(MS[key])return MS[key];const p=prof(id)||{},pre=!p.trackFrom||m<p.trackFrom,req=pre?0:monthReq(p,m);let cr=0,lost=0;const n={work:0,short:0,absent:0,annual:0,comp:0,sick:0,hol:0,unpaid:0};
  if(!pre)daysR(mFirst(m),mLast(m)).forEach(d=>{const x=dayInfo(id,d);cr+=x.min;if(x.k==='unpaid')lost+=dayMin(p);if(n[x.k]!=null)n[x.k]++});return MS[key]={cr,req,diff:cr-req,n,pre,lost}}
 const usedKinds=(id,k,yr)=>TS.leaves.filter(l=>l.emp===id).reduce((s,l)=>s+Object.entries(l.kinds||{}).filter(([d,v])=>v===k&&(!yr||d.startsWith(yr))).length,0);
 const compMin=(id,f)=>TS.leaves.filter(l=>l.emp===id).reduce((s,l)=>s+Object.entries(l.kinds||{}).filter(([d,v])=>v==='comp'&&f(d)).length*(l.dm||dayMin(prof(id))),0);
@@ -105,14 +125,27 @@ const alLeft=id=>{const p=prof(id);if(!p)return 0;return r2((+p.al0||0)+accr(p).
 const sickUsed=id=>{const p=prof(id),y=today().slice(0,4);return usedKinds(id,'sick',y)+(p&&p.trackFrom&&p.trackFrom.slice(0,4)===y?+p.sick0||0:0)};
 function stat(id,m){const s=monthStat(id,m),before=bankAt(id,m),comp=compMin(id,d=>d.startsWith(m)),after=before+s.diff-comp,cov=s.diff<0?Math.min(-s.diff,Math.max(0,before-comp)):0;return Object.assign({},s,{before,comp,after,cov,ok:s.diff>=0||after>=0})}
 function simulate(m,a,b,bankH,al,p){const D=dayMin(p),wd=daysR(mFirst(m),mLast(m)).filter(isWork),{list:all,hol}=leaveDays(a,b),list=all.filter(d=>d.startsWith(m)),A=allocate('regular',all,al,bankH*60,null,D),inM={annual:0,comp:0,unpaid:0};
- list.forEach(d=>inM[A.kinds[d]]++);const outside=wd.filter(d=>!list.includes(d)),hd=daysR(mFirst(m),mLast(m)).filter(d=>dow(d)<5&&hName(d)).length,cr=(inM.annual+inM.comp+outside.length+(isPart(p)?0:hd))*D,req=reqM(p)*60;
+ list.forEach(d=>inM[A.kinds[d]]++);const outside=wd.filter(d=>!list.includes(d)),hd=daysR(mFirst(m),mLast(m)).filter(d=>dow(d)<5&&hName(d)).length,cr=(inM.annual+inM.comp+outside.length+hd)*D,req=monthReq(p,m);
  return{list,all,hol,A,inM,outside,hd,cr,req,diff:cr-req,alAfter:al-A.annual}}
+/* weekly breakdown of a month: required, carried balance, credited, remaining, balance (requirement and overtime carry on) */
+const isoW=s0=>{const d=s2d(addD(s0,3-dow(s0))),y=new Date(d.getFullYear(),0,4,12);return 1+Math.round(((d-y)/864e5-3+((y.getDay()+6)%7))/7)};
+function weekRows(id,m){const p=prof(id),s=stat(id,m);if(s.pre)return null;const st=tStart(p),DM=dayMin(p),G=new Map();
+ daysR(mFirst(m),mLast(m)).forEach(d=>{const k=addD(d,-dow(d));if(!G.has(k))G.set(k,[]);G.get(k).push(d)});let B=s.before;
+ return[...G].map(([k,ds])=>{const R0=ds.filter(d=>dow(d)<5&&(!st||d>=st)).length*DM;let cr=0,act=0;ds.forEach(d=>{const x=dayInfo(id,d);cr+=x.min;if(x.a)act+=span(x.a.s,x.a.e,x.a.b)});
+  const comp=compMin(id,d=>ds.includes(d)),carry=B,rem=Math.max(0,R0-cr+comp-B),after=B+cr-R0-comp;B=after;return{k,ds,kw:isoW(k),R:R0,cr,act,comp,carry,rem,after}})}
+function weeksHtml(id,m,pdf){const W=weekRows(id,m);if(!W)return'';const s=stat(id,m),H=pdf?(v=>clean(v)):(v=>v);
+ const rows=W.map(w=>`<tr><td><b>${pdf?X('أسبوع ','Week '):''}${iso(w.kw)}</b>${w.act>3600?` <span class="er" title="§3 ArbZG">⚠</span>`:w.act>2880?` <span class="wt" title="§3 ArbZG">⚠</span>`:''}<div class="${pdf?'sm':'mu'}">${pdf?H(dshort(w.ds[0]))+'–'+H(dshort(w.ds[w.ds.length-1])):iso(+w.ds[0].slice(8)+'–'+(+w.ds[w.ds.length-1].slice(8)))}</div></td><td>${H(hm(w.R))}</td><td class="${w.carry<0?'er':w.carry>0?'ok':''}">${H(sg(w.carry))}</td><td>${H(hm(w.cr))}${w.comp?`<div class="${pdf?'sm':'mu'}">−${H(hm(w.comp))} ⏱</div>`:''}</td><td class="${w.rem?'er':'ok'}">${w.rem?H(hm(w.rem)):'✓'}</td><td class="${w.after<0?'er':'ok'}"><b>${H(sg(w.after))}</b></td></tr>`).join('');
+ const th=`<tr><th>${X('الأسبوع','Week')}</th><th>${X('المطلوب','Required')}</th><th>${X('المنقول','Carried')}</th><th>${X('المنجز','Credited')}</th><th>${X('المتبقي','Remaining')}</th><th>${X('الرصيد','Balance')}</th></tr>`;
+ const ft=`<tr><td><b>${X('الشهر','Month')}</b></td><td><b>${H(hm(s.req))}</b></td><td>${H(sg(s.before))}</td><td><b>${H(hm(s.cr))}</b></td><td></td><td class="${s.after<0?'er':'ok'}"><b>${H(sg(s.after))}</b></td></tr>`;
+ const note=X(`المطلوب أسبوعياً ${r2(reqW(prof(id)))} ساعة (${clean(hm(dayMin(prof(id))))} لكل يوم عمل). «المنقول» هو رصيد الساعات المتراكمة (+) أو المطلوب المتأخر (−) من قبل، و«المتبقي» ما زال مطلوباً بعد احتساب المنقول، و«الرصيد» يُنقل للأسبوع والشهر التالي.`,`Required ${r2(reqW(prof(id)))} h a week (${clean(hm(dayMin(prof(id))))} per workday). “Carried” is the overtime (+) or outstanding requirement (−) from before, “Remaining” is what is still required after the carried balance, “Balance” carries on to the next week and month.`);
+ return pdf?`<h3>${X('الأسابيع','Weeks')}</h3><table><thead>${th}</thead><tbody>${rows}</tbody><tfoot>${ft}</tfoot></table><p class="sm">${note}</p>`
+  :`<div class="card"><b>${X('الأسابيع في ','Weeks in ')}${mtitle(m)}</b><div class="tw"><table class="t wk">${th}${rows}${ft}</table></div><p class="mu" style="margin:8px 0 0">${note}</p></div>`}
 /* ================= UI state ================= */
 let who='',ym=curM(),sub='cal',SIM=null,pick=null;
 const pickable=d=>{const x=dayInfo(who,d);return canEdit(who)&&x.k!=='pre'&&!x.lv};
 const canEdit=id=>id===me||adm(),people=()=>(F&&F.members||[]).filter(m=>!m.blocked&&(adm()||m.email===me));
-const KC={work:'var(--ok)',short:'var(--wt)',absent:'var(--er)',annual:'var(--an)',comp:'var(--cp)',sick:'var(--sk)',hol:'var(--ho)',unpaid:'var(--er)'};
-const KN={work:['دوام كامل','Full day'],short:['أقل من المطلوب','Short day'],absent:['غياب / بدون تسجيل','Absent / not logged'],annual:['إجازة سنوية','Annual leave'],comp:['من الساعات المتراكمة','From overtime'],sick:['إجازة مرضية','Sick leave'],hol:['عطلة رسمية','Public holiday'],unpaid:['إجازة غير مغطاة (0 ساعة)','Uncovered leave (0 h)'],pre:['قبل بدء الحساب','Before tracking start'],we:['عطلة نهاية الأسبوع','Weekend'],none:['لم يُسجَّل بعد','Not logged yet']};
+const KC={lx:'var(--er)',work:'var(--ok)',short:'var(--wt)',absent:'var(--er)',annual:'var(--an)',comp:'var(--cp)',sick:'var(--sk)',hol:'var(--ho)',unpaid:'var(--er)'};
+const KN={work:['دوام كامل','Full day'],short:['أقل من المطلوب','Short day'],absent:['غياب / بدون تسجيل','Absent / not logged'],annual:['إجازة سنوية','Annual leave'],comp:['من الساعات المتراكمة','From overtime'],sick:['إجازة مرضية','Sick leave'],hol:['عطلة رسمية','Public holiday'],unpaid:['إجازة غير مغطاة (0 ساعة)','Uncovered leave (0 h)'],pre:['قبل بدء الحساب','Before tracking start'],lx:['مخالفة لقانون ساعات العمل','Working-hours law issue'],we:['عطلة نهاية الأسبوع','Weekend'],none:['لم يُسجَّل بعد','Not logged yet']};
 const kn=k=>X(...(KN[k]||[k,k]));
 const LVI={annual:'🌴',comp:'⏱',sick:'🤒',unpaid:'✕',regular:'🗓'};
 const LTY={regular:['إجازة (حسب ترتيب الاستقطاع)','Leave (deduction order)'],annual:['إجازة سنوية','Annual leave'],comp:['إجازة تعويضية (من المتراكم)','Comp. leave (overtime)'],sick:['إجازة مرضية','Sick leave']};
@@ -153,8 +186,8 @@ function statCard(id,m){const s=stat(id,m),p=prof(id);if(s.pre)return`<div class
 function vCal(){if(!prof(who))return setupCard();
  const pb=pick?`<div class="card pbar"><div class="row"><b style="flex:1">${X('اختيار عدة أيام','Select several days')}: ${pick.size}</b><button id="pkX" class="ib" aria-label="cancel">✕</button></div><p class="mu">${X('اضغط على الأيام في التقويم لتحديدها ثم سجّلها بنفس التوقيت.','Tap days on the calendar, then log them with the same times.')}</p>
  <div class="g2 btn2"><button id="pkWk">${ic('\u2705')}<span>${X('أيام العمل حتى اليوم','Workdays up to today')}</span></button><button class="p" id="pkGo" ${pick.size?'':'disabled'}>${ic('\u23F1')}<span>${X('تسجيل المحدد','Log selected')}</span></button></div></div>`:'';
- return`${pb}<div class="card">${calGrid(ym,d=>{const x=dayInfo(who,d);return{cls:x.k+(pick&&pick.has(d)?' sel':''),html:x.k==='work'||x.k==='short'?hm(x.min):(CELL[x.k]||'')}})}${legend()}</div>
- ${canEdit(who)?`<div class="g3 btn3"><button class="p" id="tsTable">${ic('📝')}<span>${X('الشهر كجدول','Month table')}</span></button><button id="tsPick" class="${pick?'on':''}">${ic('☑️')}<span>${X('عدة أيام','Several days')}</span></button><button id="tsLv">${ic('🌴')}<span>${X('تسجيل إجازة','Record leave')}</span></button></div>`:''}${statCard(who,ym)}`}
+ return`${pb}<div class="card">${calGrid(ym,d=>{const x=dayInfo(who,d);return{cls:x.k+(pick&&pick.has(d)?' sel':'')+(x.a&&lawBad(who,d,x.a)?' lx':''),html:x.k==='work'||x.k==='short'?hm(x.min):(CELL[x.k]||'')}})}${legend(['work','short','absent','annual','comp','unpaid','sick','hol','lx'])}</div>
+ ${canEdit(who)?`<div class="g3 btn3"><button class="p" id="tsTable">${ic('📝')}<span>${X('الشهر كجدول','Month table')}</span></button><button id="tsPick" class="${pick?'on':''}">${ic('☑️')}<span>${X('عدة أيام','Several days')}</span></button><button id="tsLv">${ic('🌴')}<span>${X('تسجيل إجازة','Record leave')}</span></button></div>`:''}${statCard(who,ym)}${weeksHtml(who,ym)}`}
 function vLv(){if(!prof(who))return setupCard();const L2=TS.leaves.filter(l=>l.emp===who).sort((a,b)=>a.from<b.from?1:-1),b=bankNow(who),p=prof(who);
  return`<div class="card"><div class="g3"><div class="kpi">${ic('🌴')}<b>${iso(alLeft(who))}</b><span>${X('السنوية المتبقية','Annual left')}</span></div><div class="kpi">${ic('⏱')}<b>${hm(b)}</b><span>${X('المتراكم','Overtime')}</span></div><div class="kpi">${ic('🤒')}<b>${sickUsed(who)}${p.sickMax?'/'+p.sickMax:''}</b><span>${X('المرضية','Sick')}</span></div></div>
  <div class="mu" style="margin-top:8px">${X('ترتيب الاستقطاع','Deduction order')}: <b>${X(...DED[C().ded])}</b> · ${X('الإضافة السنوية القادمة','Next annual addition')}: <b>${(n=>n?dfull(n)+' (+'+p.alYear+')':'—')(accr(p).next)}</b></div>
@@ -165,7 +198,7 @@ function vLv(){if(!prof(who))return setupCard();const L2=TS.leaves.filter(l=>l.e
 function vRep(){if(!prof(who))return setupCard();let h=statCard(who,ym)+`<div class="g2 btn2"><button class="p" id="tsPdf">${ic('🖨')}<span>${X('التقرير الشهري PDF','Monthly report PDF')}</span></button><button id="tsWa">${ic('💬')}<span>${X('مشاركة','Share')}</span></button></div>`;
  if(adm()){const R=(F.members||[]).filter(m=>prof(m.email)).map(m=>({m,s:stat(m.email,ym)})).filter(r=>!r.s.pre);if(R.length>1)h+=`<div class="card"><b>${X('ملخص الجميع','Everyone')}</b><div class="tw"><table class="t"><tr><th>${X('الاسم','Name')}</th><th>${X('المحتسب','Credited')}</th><th>${X('المطلوب','Req.')}</th><th>${X('الفرق','Diff.')}</th><th>${X('الرصيد','Balance')}</th><th>${X('سنوية','Annual')}</th></tr>${R.map(({m,s})=>`<tr><td translate="no">${esc(m.name)}</td><td>${hm(s.cr)}</td><td>${hm(s.req)}</td><td class="${s.diff<0?'er':'ok'}">${sg(s.diff)}</td><td>${sg(s.after)}</td><td>${iso(alLeft(m.email))}</td></tr>`).join('')}</table></div></div>`}
  return h}
-const calcNote=()=>X(`القاعدة: ${hm(DAY())} يومياً × 5 أيام + ${C().brk} دقيقة استراحة (${C().start}–${C().end}). المطلوب شهرياً ${C().monthly} ساعة. الإجازة المغطاة والعطل الرسمية تُحسب يوماً كاملاً، وغير المغطاة = 0. الفائض يتراكم ويُرحَّل، والنقص يُعوَّض من الرصيد.`,`Rule: ${hm(DAY())} a day × 5 days + ${C().brk} min break (${C().start}–${C().end}). Monthly target ${C().monthly} h. Covered leave and public holidays count a full day; uncovered = 0. Surplus carries over; shortfalls are covered from the balance.`);
+const calcNote=()=>X(`القاعدة: الساعات المطلوبة أسبوعياً ${C().weekly} ساعة (أو حسب الشخص) موزعة على 5 أيام = ${hm(C().weekly*12)} لكل يوم عمل. المطلوب الشهري = أيام الإثنين–الجمعة في الشهر × الحصة اليومية. الإجازة المغطاة والمرضية والعطل الرسمية تُحسب بالحصة اليومية، وغير المغطاة = 0. الفائض يتراكم ويُرحَّل، والنقص يُعوَّض من الرصيد أو يُرحَّل كمطلوب للأسابيع والأشهر التالية. الإغلاق ${C().close}، والجمعة ${C().closeF}. تنبيهات قانون ساعات العمل الألماني (ArbZG): 10 ساعات حداً أقصى يومياً، استراحة 30 دقيقة لأكثر من 6 ساعات و45 لأكثر من 9، و11 ساعة راحة بين يومي عمل.`,`Rule: ${C().weekly} required hours a week (or per person) spread over 5 days = ${hm(C().weekly*12)} per workday. Monthly target = Mon–Fri days of the month × daily share. Covered leave, sick days and public holidays count the daily share; uncovered = 0. Surplus carries over; shortfalls are covered from the balance or carried on to the next weeks and months. Closing ${C().close}, Friday ${C().closeF}. German Working Hours Act (ArbZG) checks: max 10 h a day, 30 min break above 6 h and 45 min above 9 h, 11 h rest between workdays.`);
 function vSim(){const p=prof(who);if(!SIM)SIM={a:'',b:'',bank:p?r2(bankNow(who)/60):16,al:p?alLeft(who):13,w:140,b2:42};
  return`<div class="card"><b>${X('محاكاة الإجازة (نفس حساب التايم شيت)','Leave simulation (same engine)')}</b><div class="kv"><span>${X('ترتيب الاستقطاع','Deduction order')}</span><b>${X(...DED[C().ded])}</b></div><div class="kv"><span>${X('الولاية','State')}</span><b>${STATES[C().state]}</b></div>
  <div class="card inner" id="srp"></div><div class="g2">${fld(X('الساعات المتراكمة (ساعة)','Overtime (h)'),`<input type="number" id="sb" value="${SIM.bank}" step="0.5" inputmode="decimal">`)}${fld(X('الإجازة المتبقية (يوم)','Annual left (days)'),`<input type="number" id="sa" value="${SIM.al}" step="0.5" inputmode="decimal">`)}</div>
@@ -177,13 +210,14 @@ function vSet(){const p=prof(who)||{},A=adm(),ce=canEdit(who),c=C();
  ${fld(X('تاريخ التعيين','Hire date'),dIn('date','pHire',p.hire||''))}${fld(X('بدء الحساب من شهر','Start tracking from'),dIn('month','pFrom',p.trackFrom||curM()))}
  <div class="g2">${fld(X('الساعات المتراكمة في البداية','Opening overtime (h)'),`<input type="number" id="pBank" value="${r2((+p.bank0||0)/60)}" step="0.25" inputmode="decimal">`)}${fld(X('الإجازات المتبقية في البداية','Opening annual leave'),`<input type="number" id="pAl" value="${p.al0??''}" step="0.5" inputmode="decimal">`)}</div>
  <div class="g2">${fld(X('الإجازة السنوية (يوم/سنة) *','Annual leave (days/year) *'),`<input type="number" id="pAy" value="${p.alYear??''}" step="0.5" min="0" inputmode="decimal">`)}${fld(X('حد المرضية السنوي','Yearly sick limit'),`<input type="number" id="pSm" value="${p.sickMax||''}" inputmode="numeric" placeholder="—">`)}</div>
- <div class="g2">${fld(X('الساعات المطلوبة أسبوعياً','Hours per week'),`<input type="number" id="pW" value="${p.wH||''}" step="0.5" min="0" inputmode="decimal" placeholder="—">`)}${fld(X('الساعات المطلوبة شهرياً','Hours per month'),`<input type="number" id="pM" value="${p.mH||''}" step="0.5" min="0" inputmode="decimal" placeholder="—">`)}</div><div class="hint" id="pHint"></div>
+ ${fld(X('الساعات المطلوبة أسبوعياً (فارغ = الإعداد العام)','Required hours per week (empty = global setting)'),`<input type="number" id="pW" value="${p.wH||(+p.mH?r2(p.mH/4):'')}" step="0.5" min="0" max="60" inputmode="decimal" placeholder="${C().weekly}">`)}<div class="hint" id="pHint"></div>
  ${fld(X('المرضية المستخدمة هذه السنة قبل البدء','Sick days used this year before start'),`<input type="number" id="pS0" value="${p.sick0||''}" inputmode="numeric" placeholder="0">`)}
  <p class="mu">${X('أدخل الرصيد الافتتاحي كما هو في أول يوم من شهر بدء الحساب. الأيام قبل هذا الشهر لا تُحسب، وتُضاف الإجازة السنوية تلقائياً في كل ذكرى تعيين بعده.','Enter the balances as of the first day of the start month. Earlier days are not counted; annual leave is added automatically on every hire anniversary after it.')}</p>
  <button class="p wide" id="pSave">${X('حفظ','Save')}</button></div>`:''}
  ${A?`<div class="card"><b>${X('إعدادات الدوام (تُطبَّق على الجميع)','Work settings (for everyone)')}</b>
- <div class="g2">${fld(X('بداية الدوام','Start'),tsel('cS',c.start))}${fld(X('نهاية الدوام','End'),tsel('cE',c.end))}</div>
- ${brkBox('cB',c.brk>0)}<div class="hint" id="cHint"></div>${fld(X('الساعات الشهرية','Monthly hours'),`<input type="number" id="cM" value="${c.monthly}" inputmode="decimal">`)}
+ <div class="g2">${fld(X('بداية الدوام','Start'),tsel('cS',c.start))}${fld(X('نهاية الدوام','End'),tsel('cE',c.end,c.close))}</div>
+ ${brkBox('cB',c.brk>0)}<div class="hint" id="cHint"></div>${fld(X('الساعات المطلوبة أسبوعياً (للجميع)','Required hours per week (everyone)'),`<input type="number" id="cW" value="${c.weekly}" step="0.5" min="1" max="60" inputmode="decimal">`)}
+ <div class="g2">${fld(X('الإغلاق (باقي الأيام)','Closing (other days)'),tsel('cClose',c.close))}${fld(X('الإغلاق يوم الجمعة','Closing on Friday'),tsel('cCloseF',c.closeF))}</div>
  ${fld(X('الولاية (العطل الرسمية)','State (public holidays)'),`<select id="cSt">${Object.entries(STATES).map(([k,v])=>`<option value="${k}" ${c.state===k?'selected':''}>${v}</option>`).join('')}</select>`)}<button id="cLoc" class="wide" style="margin-bottom:10px">${ic('📍')}${X('الولاية من موقعي','State from my location')}</button>
  <div class="fld"><span>${X('ترتيب استقطاع الإجازة','Leave deduction order')}</span>${Object.keys(ORDER).map(k=>`<label class="opt ${c.ded===k?'on':''}"><input type="radio" name="tsded" value="${k}" ${c.ded===k?'checked':''}><span>${X(...DED[k])}</span></label>`).join('')}</div>
  <button class="p wide" id="cSave">${X('حفظ ونشر للجميع','Save & apply to everyone')}</button></div>`:`<div class="card"><p class="mu" style="margin:0">${calcNote()}</p></div>`}`}
@@ -192,28 +226,28 @@ function dayOpen(d,id){id=id||who;const x=dayInfo(id,d),can=canEdit(id)&&x.k!=='
  const o=tsSheet(dlong(d),`${hName(d)?`<p class="er">${esc(hName(d))}</p>`:''}<div class="card"><div class="kv"><span translate="no">${esc(nm(id))}</span><b>${kn(x.k)}</b></div><div class="kv"><span>${X('الساعات المحتسبة','Credited')}</span><b>${hm(x.min)}</b></div>
  ${x.lv?`<div class="kv"><span>${X(...(LTY[x.lv.type]||LTY.regular))}</span><b>${rng(x.lv.from,x.lv.to)}</b></div>`:''}</div>
  ${x.lv&&can?`<button class="e wide" id="dLv">${X('حذف هذه الإجازة كاملة','Delete this whole leave')}</button>`:''}
- ${can&&!x.lv?`<div class="card"><div class="g2">${fld(X('الحضور','Start'),tsel('s',a.s))}${fld(X('الانصراف','End'),tsel('e',a.e))}</div>${brkBox('b',(a.b??C().brk)>0)}<div class="box" id="pv"></div>
+ ${can&&!x.lv?`<div class="card"><div class="g2">${fld(X('الحضور','Start'),tsel('s',a.s))}${fld(X('الانصراف','End'),tsel('e',a.e,closeOf(d)))}</div>${brkBox('b',(a.b??C().brk)>0)}<div class="box" id="pv"></div><div id="lw"></div>
  <div class="g2 btn2"><button class="p" id="sv">${X('حفظ','Save')}</button><button id="full">${X('يوم كامل ','Full day ')}${iso(C().start+'–'+C().end)}</button></div>${a0?`<button class="e wide" id="cl" style="margin-top:8px">${X('مسح التسجيل','Clear entry')}</button>`:''}</div>`:''}`),q=s=>o.querySelector(s);
  const dl=q('#dLv');if(dl)dl.onclick=()=>{if(!confirm(X('حذف الإجازة؟','Delete leave?')))return;const lid=x.lv.id;o.remove();tsMut(S=>S.leaves=S.leaves.filter(l=>l.id!==lid))};
- if(!can||x.lv)return;const pv=()=>{q('#pv').innerHTML=X('الساعات: ','Hours: ')+'<b>'+hm(span(tval(o,'s'),tval(o,'e'),q('#b').checked?BRK:0))+'</b>'};o.querySelectorAll('select').forEach(i=>i.onchange=pv);brkWire(o,q('#b'),'s','e',pv);pv();
+ if(!can||x.lv)return;const pv=()=>{const v0={s:tval(o,'s'),e:tval(o,'e'),b:q('#b').checked?BRK:0};q('#pv').innerHTML=X('الساعات: ','Hours: ')+'<b>'+hm(span(v0.s,v0.e,v0.b))+'</b> · '+X('الإغلاق ','Closing ')+closeOf(d);q('#lw').innerHTML=lawHtml(law(id,d,v0))};o.querySelectorAll('select').forEach(i=>i.onchange=pv);brkWire(o,q('#b'),'s','e',pv);pv();
  const put=v=>{o.remove();tsMut(S=>{(S.att[id]=S.att[id]||{})[d]=v})};
- q('#sv').onclick=()=>put({s:tval(o,'s'),e:tval(o,'e'),b:q('#b').checked?BRK:0});q('#full').onclick=()=>put({s:C().start,e:C().end,b:C().brk});
+ q('#sv').onclick=()=>put({s:tval(o,'s'),e:tval(o,'e'),b:q('#b').checked?BRK:0});q('#full').onclick=()=>put({s:C().start,e:clampT(C().end,closeOf(d)),b:C().brk});
  const c=q('#cl');if(c)c.onclick=()=>{o.remove();tsMut(S=>{if(S.att[id])delete S.att[id][d]})}}
 function multiSheet(L0){if(!L0.length)return;const id=who,a0=attAt(id,L0[0])||{s:C().start,e:C().end,b:C().brk},had=L0.some(d=>attAt(id,d));
  const o=tsSheet(X('تسجيل ','Log ')+L0.length+X(' يوم',' days'),`<div class="card"><div class="mu">${L0.map(d=>dshort(d)).join(' · ')}</div></div>
- <div class="card"><div class="g2">${fld(X('الحضور','Start'),tsel('s',a0.s))}${fld(X('الانصراف','End'),tsel('e',a0.e))}</div>${brkBox('b',(a0.b??C().brk)>0)}<div class="box" id="pv"></div>
+ <div class="card"><div class="g2">${fld(X('الحضور','Start'),tsel('s',a0.s))}${fld(X('الانصراف','End'),tsel('e',a0.e,C().close))}</div>${brkBox('b',(a0.b??C().brk)>0)}<div class="box" id="pv"></div>
  <button class="p wide" id="sv">${X('حفظ للأيام المحددة','Save for selected days')}</button>${had?`<button class="e wide" id="cl" style="margin-top:8px">${X('مسح تسجيل الأيام المحددة','Clear selected days')}</button>`:''}</div>`),q=s=>o.querySelector(s);
- const pv=()=>{const m=span(tval(o,'s'),tval(o,'e'),q('#b').checked?BRK:0);q('#pv').innerHTML=X('لكل يوم: ','Per day: ')+'<b>'+hm(m)+'</b> · '+X('المجموع: ','Total: ')+'<b>'+hm(m*L0.length)+'</b>'};
+ const pv=()=>{const m=span(tval(o,'s'),tval(o,'e'),q('#b').checked?BRK:0);const fr=L0.some(d=>dow(d)===4)&&tmn(tval(o,'e'))>tmn(C().closeF);q('#pv').innerHTML=X('لكل يوم: ','Per day: ')+'<b>'+hm(m)+'</b> · '+X('المجموع: ','Total: ')+'<b>'+hm(L0.reduce((t,d)=>t+span(tval(o,'s'),clampT(tval(o,'e'),closeOf(d)),q('#b').checked?BRK:0),0))+'</b>'+(fr?'<br>'+X('الجمعة: يُسجَّل الانصراف ','Friday: end is saved as ')+C().closeF+X(' (وقت الإغلاق)',' (closing time)'):'')+lawHtml(law(null,null,{s:tval(o,'s'),e:tval(o,'e'),b:q('#b').checked?BRK:0}))};
  o.querySelectorAll('select').forEach(i=>i.onchange=pv);brkWire(o,q('#b'),'s','e',pv);pv();
- q('#sv').onclick=()=>{const v={s:tval(o,'s'),e:tval(o,'e'),b:q('#b').checked?BRK:0};if(span(v.s,v.e,v.b)<=0)return toast(X('أوقات غير صحيحة','Invalid times'));o.remove();pick=null;tsMut(S=>{const A=S.att[id]=S.att[id]||{};L0.forEach(d=>A[d]=Object.assign({},v))},X('تم تسجيل ','Logged ')+L0.length+X(' يوم ✓',' days ✓'))};
+ q('#sv').onclick=()=>{const v={s:tval(o,'s'),e:tval(o,'e'),b:q('#b').checked?BRK:0};if(span(v.s,v.e,v.b)<=0)return toast(X('أوقات غير صحيحة','Invalid times'));o.remove();pick=null;tsMut(S=>{const A=S.att[id]=S.att[id]||{};L0.forEach(d=>A[d]=Object.assign({},v,{e:clampT(v.e,closeOf(d))}))},X('تم تسجيل ','Logged ')+L0.length+X(' يوم ✓',' days ✓'))};
  const c=q('#cl');if(c)c.onclick=()=>{if(!confirm(X('مسح تسجيل الأيام المحددة؟','Clear the selected days?')))return;o.remove();pick=null;tsMut(S=>{const A=S.att[id];if(A)L0.forEach(d=>delete A[d])})}}
 function tableSheet(){const p=prof(who),st=tStart(p),T=today(),R=daysR(mFirst(ym),mLast(ym)).filter(d=>(!st||d>=st)&&!(leaveAt(who,d)&&isWork(d))&&(isWork(d)||attAt(who,d)));
  const o=tsSheet(mtitle(ym),`<p class="mu">${X('حدّد الأيام وأوقات الحضور والانصراف (نظام 24 ساعة). الأيام غير المحددة تُمسح. أيام الإجازة لا تظهر هنا.','Tick the days and set the times (24 h). Unticked days are cleared. Leave days are not listed.')}</p>
  <div class="g2 btn2"><button id="tAll">${X('تحديد حتى اليوم','Tick up to today')}</button><button id="tNone">${X('إلغاء التحديد','Untick all')}</button></div>
- <div class="card inner"><b>${X('توقيت موحّد للأيام المحددة','Same times for the ticked days')}</b><div class="g2">${fld(X('الحضور','Start'),tsel('uS',C().start))}${fld(X('الانصراف','End'),tsel('uE',C().end))}</div>${brkBox('uB',C().brk>0)}<button class="p wide" id="tApply">${X('تطبيق على الأيام المحددة','Apply to ticked days')}</button></div>
- <div class="tw"><table class="t"><tr><th></th><th>${X('اليوم','Day')}</th><th>${X('الحضور','Start')}</th><th>${X('الانصراف','End')}</th><th>${X('استراحة','Brk')}</th><th>${X('ساعات','Hours')}</th></tr>${R.map(d=>{const a=attAt(who,d);return`<tr data-r="${d}"><td><input type="checkbox" data-on ${a?'checked':''}></td><td style="white-space:nowrap">${+d.slice(8)} <span class="mu">${wdn(d)}</span></td><td>${tsel('s'+d,a?a.s:C().start)}</td><td>${tsel('e'+d,a?a.e:C().end)}</td><td>${brkBox('',(a?a.b??C().brk:C().brk)>0,1)}</td><td data-hrs></td></tr>`}).join('')}</table></div>
+ <div class="card inner"><b>${X('توقيت موحّد للأيام المحددة','Same times for the ticked days')}</b><div class="g2">${fld(X('الحضور','Start'),tsel('uS',C().start))}${fld(X('الانصراف','End'),tsel('uE',C().end,C().close))}</div>${brkBox('uB',C().brk>0)}<button class="p wide" id="tApply">${X('تطبيق على الأيام المحددة','Apply to ticked days')}</button></div>
+ <div class="tw"><table class="t"><tr><th></th><th>${X('اليوم','Day')}</th><th>${X('الحضور','Start')}</th><th>${X('الانصراف','End')}</th><th>${X('استراحة','Brk')}</th><th>${X('ساعات','Hours')}</th></tr>${R.map(d=>{const a=attAt(who,d);return`<tr data-r="${d}"><td><input type="checkbox" data-on ${a?'checked':''}></td><td style="white-space:nowrap">${+d.slice(8)} <span class="mu">${wdn(d)}</span></td><td>${tsel('s'+d,a?a.s:C().start)}</td><td>${tsel('e'+d,a?a.e:C().end,closeOf(d))}</td><td>${brkBox('',(a?a.b??C().brk:C().brk)>0,1)}</td><td data-hrs></td></tr>`}).join('')}</table></div>
  <div class="box" id="tTot"></div><button class="p wide" id="tSave">${X('حفظ الشهر','Save month')}</button>`),q=s=>o.querySelector(s),rows=()=>[...o.querySelectorAll('tr[data-r]')];
- const up=()=>{let tot=0;rows().forEach(tr=>{const d=tr.dataset.r,on=tr.querySelector('[data-on]').checked,m=span(tval(tr,'s'+d),tval(tr,'e'+d),tr.querySelector('[data-b]').checked?BRK:0);tr.querySelector('[data-hrs]').innerHTML=on?hm(m):'—';tr.style.opacity=on?1:.55;if(on)tot+=m});q('#tTot').innerHTML=X('مجموع الأيام المحددة: ','Ticked total: ')+'<b>'+hm(tot)+'</b>'};
+ const up=()=>{let tot=0;rows().forEach(tr=>{const d=tr.dataset.r,on=tr.querySelector('[data-on]').checked,v0={s:tval(tr,'s'+d),e:tval(tr,'e'+d),b:tr.querySelector('[data-b]').checked?BRK:0},m=span(v0.s,v0.e,v0.b),lw=on?law(null,d,v0).filter(w=>w[0]==='er'):[];tr.querySelector('[data-hrs]').innerHTML=on?hm(m)+(lw.length?` <b class="er" title="${esc(lw.map(w=>w[1]+': '+w[2]).join(' | '))}">⚠</b>`:''):'—';tr.style.opacity=on?1:.55;if(on)tot+=m});q('#tTot').innerHTML=X('مجموع الأيام المحددة: ','Ticked total: ')+'<b>'+hm(tot)+'</b>'};
  rows().forEach(tr=>{const d=tr.dataset.r;tr.querySelectorAll('select,[data-on]').forEach(i=>i.onchange=up);brkWire(tr,tr.querySelector('[data-b]'),'s'+d,'e'+d,up)});brkWire(o,q('#uB'),'uS','uE');up();
  q('#tApply').onclick=()=>{const S0=tval(o,'uS'),E0=tval(o,'uE'),B0=q('#uB').checked;let n=0;rows().forEach(tr=>{if(!tr.querySelector('[data-on]').checked)return;const d=tr.dataset.r;tset(tr,'s'+d,S0);tset(tr,'e'+d,E0);tr.querySelector('[data-b]').checked=B0;n++});up();toast(n?X(`طُبّق على ${n} يوم – اضغط «حفظ الشهر»`,`Applied to ${n} days – press “Save month”`):X('حدّد الأيام أولاً','Tick the days first'))};
  q('#tAll').onclick=()=>{rows().forEach(tr=>{if(tr.dataset.r<=T&&isWork(tr.dataset.r))tr.querySelector('[data-on]').checked=true});up()};q('#tNone').onclick=()=>{rows().forEach(tr=>tr.querySelector('[data-on]').checked=false);up()};
@@ -243,9 +277,9 @@ function report(){const p=prof(who),s=stat(who,ym);if(s.pre)return toast(X('هذ
  <table><tr><th>${X('الساعات المتراكمة أول الشهر','Overtime at month start')}</th><td class="num">${clean(sg(s.before))}</td><th>${X('الرصيد بعد الشهر','Balance after month')}</th><td class="num">${clean(sg(s.after))}</td></tr>
  <tr><th>${X('الإجازة السنوية المتبقية','Annual leave left')}</th><td class="num">${alLeft(who)}</td><th>${X('المرضية هذه السنة','Sick days this year')}</th><td class="num">${sickUsed(who)}${p.sickMax?' / '+p.sickMax:''}</td></tr>
  <tr><th>${X('النتيجة','Result')}</th><td colspan="3">${s.ok?X('تحقق المطلوب','Target reached'):X('لم يتحقق المطلوب','Target not reached')}${s.cov?' · '+X('عُوِّض من المتراكم ','covered from overtime ')+clean(hm(s.cov)):''}${s.comp?' · '+X('إجازة تعويضية ','comp. leave ')+clean(hm(s.comp)):''}</td></tr></table>
- <h3>${X('تفاصيل الأيام','Daily details')}</h3><table><thead><tr><th>${X('التاريخ','Date')}</th><th>${X('اليوم','Day')}</th><th>${X('الحالة','Status')}</th><th>${X('الحضور','In')}</th><th>${X('الانصراف','Out')}</th><th class="num">${X('الساعات','Hours')}</th></tr></thead>
- <tbody>${rows.filter(({x})=>x.k!=='pre'&&(x.k!=='we'||x.a)).map(({d,x})=>`<tr><td dir="ltr" style="text-align:start">${d}</td><td>${wdl(d)}</td><td>${kn(x.k)}${x.h?' · '+esc(x.h):''}</td><td>${x.a?x.a.s:''}</td><td>${x.a?x.a.e:''}</td><td class="num">${x.min?clean(hm(x.min)):''}</td></tr>`).join('')}</tbody>
- <tfoot><tr><td colspan="5">${X('المجموع','Total')}</td><td class="num">${clean(hm(s.cr))}</td></tr></tfoot></table>
+ <h3>${X('تفاصيل الأيام','Daily details')}</h3><table><thead><tr><th>${X('التاريخ','Date')}</th><th>${X('اليوم','Day')}</th><th>${X('الحالة','Status')}</th><th>${X('الحضور','In')}</th><th>${X('الانصراف','Out')}</th><th class="num">${X('الساعات','Hours')}</th><th>${X('ملاحظة قانونية','Legal note')}</th></tr></thead>
+ <tbody>${rows.filter(({x})=>x.k!=='pre'&&(x.k!=='we'||x.a)).map(({d,x})=>`<tr><td dir="ltr" style="text-align:start">${d}</td><td>${wdl(d)}</td><td>${kn(x.k)}${x.h?' · '+esc(x.h):''}</td><td>${x.a?x.a.s:''}</td><td>${x.a?x.a.e:''}</td><td class="num">${x.min?clean(hm(x.min)):''}</td><td class="sm">${x.a?law(who,d,x.a).map(w=>w[1]).join(', '):''}</td></tr>`).join('')}</tbody>
+ <tfoot><tr><td colspan="5">${X('المجموع','Total')}</td><td class="num">${clean(hm(s.cr))}</td><td></td></tr></tfoot></table>${weeksHtml(who,ym,1)}
  <p class="sm">${Object.keys(s.n).filter(k=>s.n[k]).map(k=>kn(k)+': '+s.n[k]).join(' · ')}</p><p class="sm">${calcNote()}</p></div>`;
  document.body.appendChild(r);r.querySelector('#rx').onclick=()=>r.remove();const ot=document.title;
  r.querySelector('#rp').onclick=()=>{document.title=X('دوام ','Timesheet ')+nm(who)+' '+ym;const bk=()=>{document.title=ot;removeEventListener('afterprint',bk)};addEventListener('afterprint',bk);window.print()}}
@@ -262,8 +296,8 @@ function bSim(){const p=prof(who)||null;let P;const run=()=>{[SIM.a,SIM.b]=P.get
    ${p&&canEdit(who)?`<button class="p wide" id="sApply" style="margin-bottom:8px">${X('تنفيذ: تسجيل هذه الإجازة لـ ','Apply: record this leave for ')}<span translate="no">${esc(nm(who))}</span></button><p class="mu">${X('التنفيذ يستخدم الرصيد الحقيقي الحالي، لذلك قد يختلف التوزيع إذا غيّرت الأرقام أعلاه.','Applying uses the real current balance, so the split can differ if you changed the numbers above.')}</p>`:''}`;
    const ap=$('#sApply');if(ap)ap.onclick=()=>{const{list}=leaveDays(SIM.a,SIM.b);if(!list.length)return toast(X('لا توجد أيام عمل','No workdays'));if(tStart(p)&&list[0]<tStart(p))return toast(X('الفترة قبل بداية الحساب','Before tracking start'));
     tsMut(S=>{if(S.leaves.some(l=>l.emp===who&&l.list.some(d=>list.includes(d))))throw new Error(X('تتداخل مع إجازة مسجلة','Overlaps a recorded leave'));const A=allocate('regular',list,alLeft(who),bankNow(who),null,dayMin(prof(who)));S.leaves.push({id:uid(),emp:who,type:'regular',from:list[0],to:list[list.length-1],list,kinds:A.kinds,dm:dayMin(prof(who)),note:X('من المحاكاة','From simulator'),at:Date.now(),by:me})},X('تم تسجيل الإجازة ✓','Leave recorded ✓')).then(ok=>{if(ok){sub='lv';tsDraw()}})}}
-  const diff=(SIM.w-reqM(p))*60,bank=SIM.b2*60,cov=diff<0?Math.min(-diff,Math.max(0,bank)):0,after=bank+diff,ok=diff>=0||after>=0;
-  $('#r2').innerHTML=`<div class="kv"><span>${X('الفرق','Difference')}</span><b class="${diff<0?'er':'ok'}">${sg(diff)}</b></div>${cov?`<div class="kv"><span>${X('عُوِّض من المتراكم','Covered from overtime')}</span><b class="wt">${hm(cov)}</b></div>`:''}<div class="kv"><span>${X('الرصيد بعد الشهر','Balance after month')}</span><b class="${after<0?'er':'ok'}">${sg(after)}</b></div><div class="box ${ok?'ok':'er'}">${ok?X('✓ يُحتسب الشهر ','✓ Month counts as ')+reqM(p)+X(' ساعة كاملة',' h'):X('⚠ ينقص ','⚠ Missing ')+hm(-after)}</div>`};
+  const RQ=monthReq(p,curM()),diff=SIM.w*60-RQ,bank=SIM.b2*60,cov=diff<0?Math.min(-diff,Math.max(0,bank)):0,after=bank+diff,ok=diff>=0||after>=0;
+  $('#r2').innerHTML=`<div class="kv"><span>${X('الفرق','Difference')}</span><b class="${diff<0?'er':'ok'}">${sg(diff)}</b></div>${cov?`<div class="kv"><span>${X('عُوِّض من المتراكم','Covered from overtime')}</span><b class="wt">${hm(cov)}</b></div>`:''}<div class="kv"><span>${X('الرصيد بعد الشهر','Balance after month')}</span><b class="${after<0?'er':'ok'}">${sg(after)}</b></div><div class="box ${ok?'ok':'er'}">${ok?X('✓ يُحتسب الشهر ','✓ Month counts as ')+hm(RQ)+X(' كاملة',' in full'):X('⚠ ينقص ','⚠ Missing ')+hm(-after)}</div>`};
  P=rangePicker($('#srp'),{a:SIM.a,b:SIM.b,start:SIM.a||addM(curM(),1)+'-01',on:run});let deb;document.querySelectorAll('#tsx input').forEach(i=>i.oninput=()=>{clearTimeout(deb);deb=setTimeout(run,180)});
  const mn=$('#sMine');if(mn)mn.onclick=()=>{$('#sb').value=r2(bankNow(who)/60);$('#sa').value=alLeft(who);run()};run()}
 /* ================= overlay (sits above the content, below the bottom tab bar) ================= */
@@ -273,7 +307,7 @@ function tsDraw(){const v=document.getElementById('tsx');if(!v)return;const st=v
  if(!TS){v.innerHTML=`<div class="tbar">${ic('⏱','lg2')}<b class="ttl" style="flex:1">${X('التايم شيت','Timesheet')}</b><button id="tsClose" class="ib">✕</button></div><div class="card">${tsErr?`<p class="er">${esc(tsErr)}</p><button class="p wide" id="tsRetry">${X('إعادة المحاولة','Try again')}</button>`:`<p class="mu">${X('جارٍ التحميل…','Loading…')}</p>`}</div>`;
   v.querySelector('#tsClose').onclick=closeTS;const rt=v.querySelector('#tsRetry');if(rt)rt.onclick=()=>{tsErr='';tsDraw();tsLoad(true).then(tsDraw,tsDraw)};return}
  if(!people().some(m=>m.email===who))who=me;
- v.innerHTML=header()+`<div id="tsBody">${{cal:vCal,lv:vLv,rep:vRep,sim:vSim,set:vSet}[sub]()}</div><p class="mu" style="text-align:center">AM_Timesheet.json · v44</p>`;
+ v.innerHTML=header()+`<div id="tsBody">${{cal:vCal,lv:vLv,rep:vRep,sim:vSim,set:vSet}[sub]()}</div><p class="mu" style="text-align:center">AM_Timesheet.json · v45</p>`;
  v.scrollTop=st;bindTS()}
 function bindTS(){const v=document.getElementById('tsx'),q=s=>v.querySelector(s),on=(s,f)=>{const e=q(s);if(e)e.onclick=f};
  on('#tsClose',closeTS);on('#tsRs',()=>{toast(X('جارٍ التحديث…','Refreshing…'));tsLoad(true).then(tsDraw,tsDraw)});
@@ -286,16 +320,21 @@ function bindTS(){const v=document.getElementById('tsx'),q=s=>v.querySelector(s)
  on('#tsLv',()=>leaveForm());v.querySelectorAll('[data-lvdel]').forEach(b=>b.onclick=()=>{if(!confirm(X('حذف الإجازة؟ يعود رصيدها تلقائياً.','Delete this leave? Its balance is restored.')))return;const id=b.dataset.lvdel;tsMut(S=>S.leaves=S.leaves.filter(l=>l.id!==id))});
  on('#tsPdf',report);on('#tsWa',()=>{const t=repText();if(navigator.share)navigator.share({text:t}).catch(()=>{});else window.open('https://wa.me/?text='+encodeURIComponent(t),'_blank')});
  if(sub==='sim')bSim();
- if(sub==='set'){const hh=()=>{const x=q('#pHint');if(!x)return;const W=+q('#pW').value||0,M=+q('#pM').value||0;if(hConflict(W,M)){x.className='hint er';x.textContent=X(`⚠ تعارض: ${W} ساعة أسبوعياً تسمح شهرياً بين ${W} و${W*4} ساعة فقط.`,`⚠ Conflict: ${W} h/week allows only ${W}–${W*4} h per month.`);return}
-   x.className='hint';const f={wH:W,mH:M};x.textContent=X(`المطلوب شهرياً ${reqM(f)} ساعة · يوم الإجازة/العطلة = ${clean(hm(dayMin(f)))}`,`Monthly ${reqM(f)} h · leave/holiday day = ${clean(hm(dayMin(f)))}`)};
-  if(q('#pW')){q('#pW').oninput=hh;q('#pM').oninput=hh;hh()}
-  on('#pSave',()=>{const W=+q('#pW').value||0,M=+q('#pM').value||0,ay=q('#pAy').value,fr=q('#pFrom').value;if(ay===''||+ay<0)return toast(X('أدخل عدد أيام الإجازة السنوية','Enter the annual leave days'));if(!/^\d{4}-\d{2}$/.test(fr))return toast(X('اختر شهر بدء الحساب','Choose the start month'));if(hConflict(W,M))return toast(X('تعارض بين الساعات الأسبوعية والشهرية','Weekly and monthly hours conflict'));
-   const v2={hire:q('#pHire').value,trackFrom:fr,bank0:Math.round((+q('#pBank').value||0)*60),al0:q('#pAl').value===''?+ay:+q('#pAl').value,alYear:+ay,sickMax:+q('#pSm').value||0,wH:W,mH:M,sick0:+q('#pS0').value||0};tsMut(S=>{S.people[who]=Object.assign(S.people[who]||{},v2)})});
+ if(sub==='set'){const hh=()=>{const x=q('#pHint');if(!x)return;const W=+q('#pW').value||+C().weekly||40,ay=q('#pAy').value,f={wH:W};let t=X(`الحصة اليومية = ${clean(hm(W*12))} · المطلوب في ${mtitle(curM())} = ${clean(hm(monthReq(f,curM())))}`,`Daily share = ${clean(hm(W*12))} · required in ${mtitle(curM())} = ${clean(hm(monthReq(f,curM())))}`),bad=false;
+   if(W>48){t+=' · ⚠ '+X('أكثر من 48 ساعة أسبوعياً (§3 ArbZG)','over 48 h a week (§3 ArbZG)');bad=true}
+   if(ay!==''&&+ay<20){t+=' · ⚠ '+X('الحد الأدنى القانوني للإجازة السنوية 20 يوم عمل لأسبوع من 5 أيام (§3 BUrlG)','legal minimum annual leave is 20 workdays for a 5-day week (§3 BUrlG)');bad=true}
+   x.className='hint'+(bad?' er':'');x.textContent=t};
+  if(q('#pW')){q('#pW').oninput=hh;q('#pAy').addEventListener('input',hh);hh()}
+  on('#pSave',()=>{const W=+q('#pW').value||0,ay=q('#pAy').value,fr=q('#pFrom').value;if(ay===''||+ay<0)return toast(X('أدخل عدد أيام الإجازة السنوية','Enter the annual leave days'));if(!/^\d{4}-\d{2}$/.test(fr))return toast(X('اختر شهر بدء الحساب','Choose the start month'));if(W>60)return toast(X('الحد الأعلى 60 ساعة أسبوعياً (§3 ArbZG)','Maximum 60 h a week (§3 ArbZG)'));
+   const v2={hire:q('#pHire').value,trackFrom:fr,bank0:Math.round((+q('#pBank').value||0)*60),al0:q('#pAl').value===''?+ay:+q('#pAl').value,alYear:+ay,sickMax:+q('#pSm').value||0,wH:W,mH:0,sick0:+q('#pS0').value||0};tsMut(S=>{S.people[who]=Object.assign(S.people[who]||{},v2)})});
   v.querySelectorAll('[name=tsded]').forEach(r=>r.onchange=()=>v.querySelectorAll('label.opt').forEach(x=>x.classList.toggle('on',x.querySelector('input').checked)));
   on('#cLoc',()=>{if(!navigator.geolocation)return toast(X('تعذّر تحديد الموقع','Location unavailable'));navigator.geolocation.getCurrentPosition(async p=>{try{const a=(await(await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${p.coords.latitude}&lon=${p.coords.longitude}&accept-language=de`)).json()).address||{};if(a.country_code!=='de')return toast(X('الموقع خارج ألمانيا','Location is outside Germany'));const k=Object.keys(STATES).find(c=>String(a.state||'').includes(STATES[c]));if(!k)return toast(X('تعذّر تحديد الولاية','State not found'));q('#cSt').value=k;toast(STATES[k])}catch(_){toast(X('تعذّر تحديد الموقع','Location unavailable'))}},()=>toast(X('تعذّر تحديد الموقع','Location unavailable')),{timeout:12000})});
-  if(q('#cB')){const ch=()=>{const b=q('#cB').checked?BRK:0,m=tmn(tval(v,'cE'))-tmn(tval(v,'cS'))-b;q('#cHint').className='hint'+(m>0?'':' er');q('#cHint').textContent=X(`الدوام ${tval(v,'cS')}–${tval(v,'cE')}، الاستراحة ${b} دقيقة = ${clean(hm(Math.max(0,m)))} يومياً`,`Work ${tval(v,'cS')}–${tval(v,'cE')}, break ${b} min = ${clean(hm(Math.max(0,m)))} a day`)};
+  if(q('#cB')){const ch=()=>{const b=q('#cB').checked?BRK:0,m=tmn(tval(v,'cE'))-tmn(tval(v,'cS'))-b,W=+q('#cW').value||40,L2=law(null,null,{s:tval(v,'cS'),e:tval(v,'cE'),b});q('#cHint').className='hint'+(m>0&&!L2.some(w=>w[0]==='er')?'':' er');
+     q('#cHint').innerHTML=esc(X(`الدوام ${tval(v,'cS')}–${tval(v,'cE')}، الاستراحة ${b} دقيقة = ${clean(hm(Math.max(0,m)))} يومياً · الحصة اليومية من ${W} ساعة أسبوعياً = ${clean(hm(W*12))}`,`Work ${tval(v,'cS')}–${tval(v,'cE')}, break ${b} min = ${clean(hm(Math.max(0,m)))} a day · daily share of ${W} h/week = ${clean(hm(W*12))}`))+(W>48?'<br>⚠ '+X('أكثر من 48 ساعة أسبوعياً يتجاوز المعدل المسموح (§3 ArbZG)','More than 48 h a week exceeds the permitted average (§3 ArbZG)'):'')+L2.map(w=>'<br>⚠ '+w[1]+': '+esc(w[2])).join('')};
+     q('#cW').oninput=ch;
    brkWire(v,q('#cB'),'cS','cE',ch);v.querySelectorAll('#cS select,#cE select').forEach(x=>x.onchange=ch);ch()}
-  on('#cSave',()=>{if(!adm())return;const c={start:tval(v,'cS'),end:tval(v,'cE'),brk:q('#cB').checked?BRK:0,monthly:+q('#cM').value||160,state:q('#cSt').value,ded:(v.querySelector('[name=tsded]:checked')||{}).value||'bank_first'};if(tmn(c.end)-tmn(c.start)-c.brk<=0)return toast(X('أوقات الدوام غير صحيحة','Invalid work times'));tsMut(S=>Object.assign(S.cfg,c),X('تم النشر للجميع ✓','Applied to everyone ✓'))})}}
+  v.querySelectorAll('#cClose select').forEach(x=>x.addEventListener('change',()=>{const cl=tval(v,'cClose'),e0=tval(v,'cE'),box=q('#cE');box.outerHTML=tsel('cE',e0,cl);q('#cE').querySelectorAll('select').forEach(y=>y.onchange=ch);ch()}));
+  on('#cSave',()=>{if(!adm())return;const c={start:tval(v,'cS'),end:tval(v,'cE'),brk:q('#cB').checked?BRK:0,weekly:+q('#cW').value||40,close:tval(v,'cClose'),closeF:tval(v,'cCloseF'),state:q('#cSt').value,ded:(v.querySelector('[name=tsded]:checked')||{}).value||'bank_first'};if(tmn(c.end)-tmn(c.start)-c.brk<=0||tmn(c.end)>tmn(c.close))return toast(X('أوقات الدوام غير صحيحة','Invalid work times'));if(c.weekly>60)return toast(X('الحد الأعلى 60 ساعة أسبوعياً (§3 ArbZG)','Maximum 60 h a week (§3 ArbZG)'));tsMut(S=>Object.assign(S.cfg,c),X('تم النشر للجميع ✓','Applied to everyone ✓'))})}}
 function openTS(sub0){if(!F||!me)return;who=who||me;if(sub0)sub=sub0;let v=document.getElementById('tsx');if(!v){v=document.createElement('div');v.id='tsx';v.className='vw tsw';document.body.appendChild(v)}markTab(true);tsDraw();
  tsLoad(true).then(()=>{if(!TS.people[me]&&!adm())sub='set';tsDraw()},()=>tsDraw())}
 function closeTS(){const v=document.getElementById('tsx');if(v)v.remove();markTab(false);if(typeof render==='function')render()}
@@ -313,7 +352,7 @@ function banner(){const T=today();let line1=X('اضغط لفتح التايم ش
  return`<div class="bn tsbn" data-tsgo><div class="tsbt"><i>⏱</i><div><b>${X('التايم شيت','Timesheet')}</b><span>${line1}</span>${line2?`<br><span>${line2}</span>`:''}</div></div>${quick}</div>`}
 try{const _home=home;home=function(){const h=_home.apply(this,arguments);return tsOn()?h+banner():h}}catch(_){}
 try{const _bw=bindWeather;bindWeather=function(){const r=_bw.apply(this,arguments);document.querySelectorAll('[data-tsgo]').forEach(b=>b.onclick=e=>{if(e.target.closest('button'))return;openTS()});
-  const qk=document.querySelector('[data-tsquick]');if(qk)qk.onclick=e=>{e.stopPropagation();qk.disabled=true;qk.textContent='…';const d=today();tsMut(S=>{const A=S.att[me]=S.att[me]||{};if(!A[d])A[d]={s:S.cfg.start,e:S.cfg.end,b:S.cfg.brk}},X('تم تسجيل اليوم ✓','Today logged ✓'))};
+  const qk=document.querySelector('[data-tsquick]');if(qk)qk.onclick=e=>{e.stopPropagation();qk.disabled=true;qk.textContent='…';const d=today();tsMut(S=>{const A=S.att[me]=S.att[me]||{};if(!A[d])A[d]={s:S.cfg.start,e:clampT(S.cfg.end,closeOf(d)),b:S.cfg.brk}},X('تم تسجيل اليوم ✓','Today logged ✓'))};
   const dy=document.querySelector('[data-tsday]');if(dy)dy.onclick=e=>{e.stopPropagation();dayOpen(today(),me)};
   if(tsOn()&&!TS&&!tsTried&&dfolder()){tsTried=true;tsLoad().then(()=>{if(tab==='home'&&!document.querySelector('.ov,.vw'))render()},()=>{})}return r}}catch(_){}
 /* bottom tab "التايم شيت" while it is switched on */
@@ -369,6 +408,9 @@ const css=document.createElement('style');css.textContent=`
 .tsw .tw{overflow-x:auto}.tsw table.t{width:100%;border-collapse:collapse;font-size:12.5px}.tsw table.t th,.tsw table.t td{border-bottom:1px solid var(--bd);padding:6px 3px;text-align:center}.tsw table.t th{color:var(--mu);font-size:11.5px}.tsw table.t td:first-child{text-align:start}
 .tsw table.t .tsel{gap:2px}.tsw table.t .tsel select{height:34px;font-size:14px;padding:0;min-width:32px;-webkit-appearance:none;appearance:none;text-align:center;text-align-last:center;background:var(--card)}.tsw table.t th,.tsw table.t td{padding:6px 2px}.tsw table.t input[type=checkbox]{width:20px;height:20px;margin:0}.tsw table.t .brk{width:52px;height:34px;padding:0 4px;margin:0;text-align:center}
 .tsw button:disabled{opacity:.45}
+.tsw .d{position:relative}.tsw .d.lx::after{content:'';position:absolute;top:3px;inset-inline-end:3px;width:7px;height:7px;border-radius:50%;background:var(--er)}
+.tsw .box.lw{font-size:12.5px;font-weight:400;margin:6px 0;padding:8px 10px}.tsw .box.lw.er{background:color-mix(in srgb,var(--er) 10%,var(--card))}.tsw .box.lw.wt{background:color-mix(in srgb,var(--wt) 12%,var(--card))}
+.tsw table.wk{font-size:11.5px;table-layout:fixed}.tsw table.wk th,.tsw table.wk td{padding:6px 1px;white-space:nowrap;overflow:hidden;text-overflow:clip}.tsw table.wk th{font-size:10.5px}.tsw table.wk td:first-child,.tsw table.wk th:first-child{width:15%}.tsw table.wk tr:last-child td{border-top:2px solid var(--bd);border-bottom:0}.tsw table.wk .mu{font-size:10.5px}
 .tsw .dI{position:relative;display:flex;align-items:center}.tsw .dI>.ic{position:absolute;inset-inline-start:12px;pointer-events:none;width:20px;height:20px;font-size:17px}
 .tsw .dI input{width:100%;height:46px;min-height:46px;margin:0;padding:0 12px;padding-inline-start:42px;direction:ltr;text-align:start;-webkit-appearance:none;appearance:none;display:flex;align-items:center;line-height:46px;box-sizing:border-box;background:var(--card)}
 .tsw[dir=rtl] .dI input{text-align:right}.tsw .dI input::-webkit-date-and-time-value{text-align:inherit;margin:0}.tsw .dI input::-webkit-calendar-picker-indicator{opacity:0;position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;cursor:pointer}
