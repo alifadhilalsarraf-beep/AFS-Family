@@ -1,4 +1,4 @@
-/* AFS Family v42 – Shopping add-on
+/* AFS Family v43 – Shopping add-on
    v41: safe saving (no lost price edits), purchase history tiles, monthly PDF report
    1) price parsing: 3.4 / 3,4 / ٣٫٤ → 3.4  (25,000 and 1.250.000 → thousands)
    2) purchases grouped per day with day totals
@@ -10,7 +10,7 @@
    (new optional fields: todo.de, AM_Shopping.json → cat). */
 if(!window.__afsShopPlus){window.__afsShopPlus=1;
 SEC.shop.includes('cat')||SEC.shop.push('cat');
-try{document.querySelector('meta[name=app-version]').setAttribute('content','v42')}catch(_){}
+try{document.querySelector('meta[name=app-version]').setAttribute('content','v43')}catch(_){}
 
 
 /* ---------- v41: safe saving ---------- */
@@ -71,14 +71,14 @@ if(!document.getElementById('afsV41css')){const st=document.createElement('style
 .dtile{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:start;padding:10px 12px;border-radius:14px;background:var(--card);border:1px solid var(--bd);min-height:96px}
 .dtile.td{border:2px solid var(--pr)}.dtile .dw{font-weight:800;color:var(--pr);font-size:14px}.dtile .dd{font-size:12.5px;color:var(--mu)}
 .dtile .dt{font-weight:800;font-size:15px;margin-top:auto;color:var(--ok)}.dtile .dc{font-size:11.5px;color:var(--mu)}
-#afsRep,#tsRep{position:fixed;inset:0;z-index:70;background:#fff;color:#111;overflow:auto;-webkit-overflow-scrolling:touch;font:14px Tajawal,system-ui,sans-serif}
-#afsRep .rbar,#tsRep .rbar{position:sticky;top:0;display:flex;gap:6px;flex-wrap:wrap;padding:calc(8px + env(safe-area-inset-top)) 10px 8px;background:#12474a;z-index:2}
-#afsRep .rbar select{width:auto;margin:0;flex:1;min-width:130px;background:#fff;color:#111}#afsRep .rbar button,#tsRep .rbar button{background:#ffffff22;color:#fff;border:0}
-#afsRep .rpage,#tsRep .rpage{max-width:780px;margin:0 auto;padding:18px 16px 40px}#afsRep h1,#tsRep h1{font-size:20px;margin:0;color:#12474a}#afsRep h3,#tsRep h3{margin:18px 0 6px;font-size:15px;color:#12474a}
-#afsRep table,#tsRep table{width:100%;border-collapse:collapse;margin:8px 0}#afsRep th,#afsRep td,#tsRep th,#tsRep td{border:1px solid #cfc6b2;padding:6px 7px;text-align:start;vertical-align:top}
-#afsRep th,#tsRep th{background:#f1ebdd}#afsRep tfoot td,#tsRep tfoot td{font-weight:800;background:#e8f1ee}#afsRep .num,#tsRep .num{white-space:nowrap;text-align:end}#afsRep .sm,#tsRep .sm{color:#666;font-size:12px}
-#afsRep .kpi,#tsRep .kpi{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}#afsRep .kpi div,#tsRep .kpi div{border:1px solid #cfc6b2;border-radius:10px;padding:8px;text-align:center}#afsRep .kpi b,#tsRep .kpi b{display:block;font-size:17px;color:#12474a}
-@media print{@page{size:A4;margin:12mm}html,body{background:#fff!important;padding:0!important}body>*:not(#afsRep):not(#tsRep){display:none!important}#afsRep,#tsRep{position:static;overflow:visible}#afsRep .np,#tsRep .np{display:none!important}#afsRep .rpage,#tsRep .rpage{padding:0;max-width:none}#afsRep tr,#tsRep tr{break-inside:avoid}}`;document.head.appendChild(st)}
+#afsRep{position:fixed;inset:0;z-index:70;background:#fff;color:#111;overflow:auto;-webkit-overflow-scrolling:touch;font:14px Tajawal,system-ui,sans-serif}
+#afsRep .rbar{position:sticky;top:0;display:flex;gap:6px;flex-wrap:wrap;padding:calc(8px + env(safe-area-inset-top)) 10px 8px;background:#12474a;z-index:2}
+#afsRep .rbar select{width:auto;margin:0;flex:1;min-width:130px;background:#fff;color:#111}#afsRep .rbar button{background:#ffffff22;color:#fff;border:0}
+#afsRep .rpage{max-width:780px;margin:0 auto;padding:18px 16px 40px}#afsRep h1{font-size:20px;margin:0;color:#12474a}#afsRep h3{margin:18px 0 6px;font-size:15px;color:#12474a}
+#afsRep table{width:100%;border-collapse:collapse;margin:8px 0}#afsRep th,#afsRep td{border:1px solid #cfc6b2;padding:6px 7px;text-align:start;vertical-align:top}
+#afsRep th{background:#f1ebdd}#afsRep tfoot td{font-weight:800;background:#e8f1ee}#afsRep .num{white-space:nowrap;text-align:end}#afsRep .sm{color:#666;font-size:12px}
+#afsRep .kpi{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}#afsRep .kpi div{border:1px solid #cfc6b2;border-radius:10px;padding:8px;text-align:center}#afsRep .kpi b{display:block;font-size:17px;color:#12474a}
+@media print{@page{size:A4;margin:12mm}html,body{background:#fff!important;padding:0!important}body>*:not(#afsRep):not(#tsRep){display:none!important}#afsRep{position:static;overflow:visible}#afsRep .np{display:none!important}#afsRep .rpage{padding:0;max-width:none}#afsRep tr{break-inside:avoid}}`;document.head.appendChild(st)}
 const repText=(m,T)=>{const G=[...groupDays(T)].reverse();return`🧾 ${LT('تقرير المشتريات','Shopping report')} – ${mlabel(m)}\n`+G.map(([k,it])=>`${k} ${wday(k)}: ${fs(sumBy(it))}`).join('\n')+`\n${LT('المجموع الكلي','Grand total')}: ${fs(sumBy(T))}`};
 const repSheet=m=>{const B=boughtList(),months=[...new Set(B.map(t=>mkey(dkey(t.boughtAt||t.at))))].sort().reverse();if(!months.length)return toast(LT('لا توجد مشتريات','No purchases'));if(!months.includes(m))m=months[0];
  const T=B.filter(t=>mkey(dkey(t.boughtAt||t.at))===m),G=[...groupDays(T)].reverse(),tot=sumBy(T),by=shopBy&&(F.members||[]).some(x=>x.email===shopBy)?shopBy:'',old=document.getElementById('afsRep');if(old)old.remove();
@@ -200,12 +200,12 @@ bindTodo=function(){document.querySelectorAll('[data-clr]').forEach(b=>b.onclick
 /* ---------- settings: restart + currency by location ---------- */
 const hardRestart=async()=>{toast(LT('جارٍ إعادة التشغيل والتحديث…','Restarting and updating…'));try{const r=navigator.serviceWorker&&await navigator.serviceWorker.getRegistration();if(r){await r.update().catch(()=>{});if(r.waiting)r.waiting.postMessage('skip')}const k=await caches.keys();await Promise.all(k.map(x=>caches.delete(x)))}catch(_){}setTimeout(()=>location.reload(),400)};
 window.afsRestart=hardRestart;
-const extraSet=()=>{const m=curMode(),lc=locCountry();return`<div class="card"><b>${LT('إعادة التشغيل والتحديث','Restart & update')}</b><p class="mu">${LT('يغلق التطبيق ويعيد فتحه بآخر نسخة منشورة (يمسح النسخة المخزنة على الجهاز فقط).','Closes and reopens the app with the latest published version (clears only the cached copy on this device).')}</p><button class="p" id="hardRs" style="width:100%">⟳ ${LT('إعادة التشغيل والتحديث','Restart & update')}</button><p class="mu" style="margin:6px 0 0">v42</p></div>
+const extraSet=()=>{const m=curMode(),lc=locCountry();return`<div class="card"><b>${LT('إعادة التشغيل والتحديث','Restart & update')}</b><p class="mu">${LT('يغلق التطبيق ويعيد فتحه بآخر نسخة منشورة (يمسح النسخة المخزنة على الجهاز فقط).','Closes and reopens the app with the latest published version (clears only the cached copy on this device).')}</p><button class="p" id="hardRs" style="width:100%">⟳ ${LT('إعادة التشغيل والتحديث','Restart & update')}</button><p class="mu" style="margin:6px 0 0">v43</p></div>
  <div class="card"><b>${LT('العملة حسب الموقع','Currency by location')}</b><p class="mu">${LT('الموقع','Location')}: <b translate="no">${esc(cName(lc.c))}</b> (${lc.src==='gps'?'GPS':LT('المنطقة الزمنية','time zone')}) → ${LT('العملة','currency')} <b translate="no">${esc(locCur())}</b></p>
  <div class="seg2"><button data-cmode="auto" class="${m==='auto'?'on':''}">${LT('تلقائي','Automatic')}</button><button data-cmode="manual" class="${m==='manual'?'on':''}">${LT('يدوي','Manual')}</button></div>${m==='manual'?curSel2('cmv',localStorage.afsCurManual||DEFC()):`<button id="locNow" style="width:100%">📍 ${LT('تحديد الموقع الآن','Detect location now')}</button>`}
  <p class="mu">${LT('ألمانيا ← يورو، العراق ← دينار عراقي. تبقى العملة قابلة للتغيير في كل غرض. هذا الإعداد خاص بهذا الجهاز.','Germany → EUR, Iraq → IQD. You can still change it per item. This setting is per device.')}</p></div>`};
 const _settings=settings;settings=function(){const h=_settings(),i=h.indexOf('<div class="card"><b>اللغة</b>');return i>=0?h.slice(0,i)+extraSet()+h.slice(i):extraSet()+h};
 const _bindSet=bindSet;bindSet=function(){_bindSet();const r=$('#hardRs');if(r)r.onclick=hardRestart;document.querySelectorAll('[data-cmode]').forEach(b=>b.onclick=()=>{localStorage.afsCurMode=b.dataset.cmode;if(b.dataset.cmode==='auto'){lastLoc=0;autoLoc()}render()});
  const mv=$('#cmv');if(mv)mv.onchange=e=>{localStorage.afsCurManual=e.target.value;render()};const ln=$('#locNow');if(ln)ln.onclick=async()=>{ln.disabled=true;ln.textContent='…';const c=await detectLoc();toast(c?LT('الموقع: ','Location: ')+cName(c.toUpperCase())+' → '+locCur():LT('تعذر تحديد الموقع، تُستخدم المنطقة الزمنية.','Could not get the location; using the time zone.'));render()}};
-try{if(typeof weatherHtml==='function'){const _weatherHtml=weatherHtml;weatherHtml=function(){return String(_weatherHtml.apply(this,arguments)).replace('· v39','· v42')}}}catch(_){}
+try{if(typeof weatherHtml==='function'){const _weatherHtml=weatherHtml;weatherHtml=function(){return String(_weatherHtml.apply(this,arguments)).replace('· v39','· v43')}}}catch(_){}
 }
