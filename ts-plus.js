@@ -1,8 +1,9 @@
-/* AFS Family v46 – Timesheet add-on (ts-plus.js)
+/* AFS Family v47 – Timesheet add-on (ts-plus.js)
    Archive and calculation of working hours, merged from "AFS Timesheet" (ts-v6) without approvals,
    requests, schedules or a separate server. Same engine: 8 h/day × 5 days + 30 min break, monthly target
    (default 160 h), overtime carried over month to month, shortfalls covered from the overtime balance,
    annual / compensatory / sick leave, German public holidays by state.
+   v47: the week is the unit – full Mon–Sun weeks (also when shared by two months), week-to-week balance, month view = its weeks.
    v46: running overtime/debt balance that counts only elapsed days (surplus of one week covers shortfalls of the
         following weeks, cumulatively), unpaid leave type (−daily share, to be made up), decimal input 42,5 / 42.5 / 42:30.
    v45: weekly-hours model (daily share = weekly/5, monthly target = Mon–Fri days × share), weekly breakdown under each month
@@ -12,7 +13,7 @@
    v43: own bottom tab "التايم شيت", quick "register today" on the home banner, even icon sizes.
    Data: AM_Timesheet.json in the AFS Family data folder on Google Drive. */
 (()=>{'use strict';if(window.__afsTS)return;window.__afsTS=1;
-try{document.querySelector('meta[name=app-version]').setAttribute('content','v46')}catch(_){}
+try{document.querySelector('meta[name=app-version]').setAttribute('content','v47')}catch(_){}
 /* ================= utils ================= */
 const pad=n=>String(n).padStart(2,'0'),ymd=(y,m,d)=>y+'-'+pad(m)+'-'+pad(d);
 const s2d=s=>new Date(+s.slice(0,4),+s.slice(5,7)-1,+s.slice(8,10),12),d2s=d=>ymd(d.getFullYear(),d.getMonth()+1,d.getDate());
@@ -123,34 +124,42 @@ function monthStat(id,m){fresh();const key=id+'|'+m+'|'+today();if(MS[key])retur
 const usedKinds=(id,k,yr)=>TS.leaves.filter(l=>l.emp===id).reduce((s,l)=>s+Object.entries(l.kinds||{}).filter(([d,v])=>v===k&&(!yr||d.startsWith(yr))).length,0);
 const compMin=(id,f)=>TS.leaves.filter(l=>l.emp===id).reduce((s,l)=>s+Object.entries(l.kinds||{}).filter(([d,v])=>v==='comp'&&f(d)).length*(l.dm||dayMin(prof(id))),0);
 /* overtime balance at the start of month m = opening balance + every completed month's difference − comp leave taken before m */
-function bankAt(id,m){const p=prof(id);if(!p||!p.trackFrom)return 0;const cur=curM(),end=m<cur?m:cur;let b=(+p.bank0||0)-compMin(id,d=>d<mFirst(m)),i=0;for(let k=p.trackFrom;k<end&&i<600;k=addM(k,1),i++)b+=monthStat(id,k).diff;return b}
+/* ===== week engine: the week (Mon–Sun) is the unit; a week shared by two months is one complete week ===== */
+const wkOf=d=>addD(d,-dow(d));
+function weekStat(id,k){fresh();const key='w|'+id+'|'+k+'|'+today();if(MS[key])return MS[key];const p=prof(id),st=tStart(p),DM=dayMin(p),ds=daysR(k,addD(k,6));let R0=0,plan=0,cr=0,act=0,lost=0,el=0;const n={work:0,short:0,absent:0,annual:0,comp:0,sick:0,hol:0,unpaid:0};
+ ds.forEach(d=>{const w=dow(d)<5&&(!st||d>=st);if(w)plan+=DM;if(!elapsed(id,d))return;el++;if(w)R0+=DM;const x=dayInfo(id,d);cr+=x.min;if(x.a)act+=span(x.a.s,x.a.e,x.a.b);if(x.k==='unpaid')lost+=DM;if(n[x.k]!=null)n[x.k]++});
+ const comp=compMin(id,d=>d>=k&&d<=ds[6]);return MS[key]={k,ds,kw:isoW(k),R:R0,plan,cr,act,comp,diff:cr-R0,net:cr-R0-comp,lost,n,future:!el&&plan>0,part:el>0&&R0<plan,shared:ds[0].slice(0,7)!==ds[6].slice(0,7)}}
+/* balance at the start of week k = opening balance + net of every earlier week since tracking start */
+function balBefore(id,k){const p=prof(id);if(!p||!p.trackFrom)return 0;fresh();const key='b|'+id+'|'+k+'|'+today();if(MS[key]!=null)return MS[key];const k0=wkOf(tStart(p));let b=(+p.bank0||0)-compMin(id,d=>d<k0),i=0;for(let w=k0;w<k&&i<3000;w=addD(w,7),i++)b+=weekStat(id,w).net;return MS[key]=b}
+const bankAt=(id,m)=>balBefore(id,wkOf(mFirst(m)));
 /* balance today = start of this month + this month so far − comp days booked from this month on (+ = hours I have, − = hours I owe) */
-const bankNow=id=>bankAt(id,curM())+monthStat(id,curM()).diff-compMin(id,d=>d>=mFirst(curM()));
+const bankNow=id=>{const k=wkOf(today());return balBefore(id,k)+weekStat(id,k).net-compMin(id,d=>d>addD(k,6))};
 function anniv(p,after){if(!p.hire)return'';const md=p.hire.slice(5);let y=+after.slice(0,4);for(let i=0;i<300;i++,y++){let d=y+'-'+md;if(md==='02-29'&&dim(y,2)<29)d=y+'-02-28';if(d>after)return d}return''}
 function accr(p){const T=today();if(!p||!p.hire||!p.trackFrom||!(+p.alYear>0))return{n:0,next:p&&p.hire?anniv(p,T):''};let last=addD(tStart(p),-1),d,n=0,i=0;while((d=anniv(p,last))&&d<=T&&i++<200){if(d>p.hire)n++;last=d}return{n,next:d||''}}
 const alLeft=id=>{const p=prof(id);if(!p)return 0;return r2((+p.al0||0)+accr(p).n*(+p.alYear||0)-usedKinds(id,'annual'))};
 const sickUsed=id=>{const p=prof(id),y=today().slice(0,4);return usedKinds(id,'sick',y)+(p&&p.trackFrom&&p.trackFrom.slice(0,4)===y?+p.sick0||0:0)};
-function stat(id,m){const s=monthStat(id,m),before=bankAt(id,m),comp=compMin(id,d=>d.startsWith(m)),after=before+s.diff-comp,cov=s.diff<0?Math.min(-s.diff,Math.max(0,before-comp)):0;return Object.assign({},s,{before,comp,after,cov,ok:s.diff>=0||after>=0})}
+/* month view = all weeks that touch the month, each counted complete */
+function stat(id,m){const p=prof(id);if(!p||!p.trackFrom||m<p.trackFrom)return{pre:true,cr:0,req:0,full:0,diff:0,before:0,after:0,comp:0,cov:0,lost:0,n:{},weeks:[],ok:true};
+ const W=[];for(let k=wkOf(mFirst(m));k<=mLast(m);k=addD(k,7))W.push(weekStat(id,k));const before=balBefore(id,W[0].k),n={work:0,short:0,absent:0,annual:0,comp:0,sick:0,hol:0,unpaid:0};let req=0,cr=0,full=0,comp=0,lost=0,B=before;
+ const weeks=W.map(w=>{req+=w.R;cr+=w.cr;full+=w.plan;comp+=w.comp;lost+=w.lost;Object.keys(n).forEach(x=>n[x]+=w.n[x]||0);const carry=B;B+=w.net;return Object.assign({},w,{carry,after:B})});
+ const diff=cr-req,cov=diff<0?Math.min(-diff,Math.max(0,before-comp)):0;return{pre:false,cr,req,full,diff,before,after:B,comp,cov,lost,n,weeks,ok:B>=0}}
 function simulate(m,a,b,bankH,al,p){const D=dayMin(p),wd=daysR(mFirst(m),mLast(m)).filter(isWork),{list:all,hol}=leaveDays(a,b),list=all.filter(d=>d.startsWith(m)),A=allocate('regular',all,al,bankH*60,null,D),inM={annual:0,comp:0,unpaid:0};
  list.forEach(d=>inM[A.kinds[d]]++);const outside=wd.filter(d=>!list.includes(d)),hd=daysR(mFirst(m),mLast(m)).filter(d=>dow(d)<5&&hName(d)).length,cr=(inM.annual+inM.comp+outside.length+hd)*D,req=monthReq(p,m);
  return{list,all,hol,A,inM,outside,hd,cr,req,diff:cr-req,alAfter:al-A.annual}}
 /* weekly breakdown of a month: required, carried balance, credited, remaining, balance (requirement and overtime carry on) */
 const isoW=s0=>{const d=s2d(addD(s0,3-dow(s0))),y=new Date(d.getFullYear(),0,4,12);return 1+Math.round(((d-y)/864e5-3+((y.getDay()+6)%7))/7)};
-function weekRows(id,m){const p=prof(id),s=stat(id,m);if(s.pre)return null;const st=tStart(p),DM=dayMin(p),G=new Map();
- daysR(mFirst(m),mLast(m)).forEach(d=>{const k=addD(d,-dow(d));if(!G.has(k))G.set(k,[]);G.get(k).push(d)});let B=s.before;
- return[...G].map(([k,ds])=>{const wd=ds.filter(d=>dow(d)<5&&(!st||d>=st)),plan=wd.length*DM,el=ds.filter(d=>elapsed(id,d)),R0=wd.filter(d=>el.includes(d)).length*DM;let cr=0,act=0;
-  el.forEach(d=>{const x=dayInfo(id,d);cr+=x.min;if(x.a)act+=span(x.a.s,x.a.e,x.a.b)});const comp=compMin(id,d=>ds.includes(d)),carry=B,diff=cr-R0,after=B+diff-comp;B=after;
-  return{k,ds,kw:isoW(k),R:R0,plan,cr,act,comp,carry,diff,after,future:!el.length&&plan>0,part:el.length&&R0<plan}})}
-function weeksHtml(id,m,pdf){const W=weekRows(id,m);if(!W)return'';const s=stat(id,m),H=pdf?(v=>clean(v)):(v=>v),mu=pdf?'sm':'mu',cl=v=>v<0?'er':v>0?'ok':'';
- const rows=W.map(w=>`<tr class="${w.future?'fut':''}"><td><b>${pdf?X('أسبوع ','Week '):''}${iso(w.kw)}</b>${w.act>3600?` <span class="er" title="§3 ArbZG">⚠</span>`:w.act>2880?` <span class="wt" title="§3 ArbZG">⚠</span>`:''}<div class="${mu}">${pdf?H(dshort(w.ds[0]))+'–'+H(dshort(w.ds[w.ds.length-1])):iso(+w.ds[0].slice(8)+'–'+(+w.ds[w.ds.length-1].slice(8)))}</div></td>
-  ${w.future?`<td>${H(hm(w.plan))}</td><td colspan="3" class="${mu}">${X('قادم','Upcoming')}</td><td class="${cl(w.after)}">${H(sg(w.after))}</td>`:
-  `<td>${H(hm(w.R))}${w.part?`<div class="${mu}">${X('من ','of ')}${H(hm(w.plan))}</div>`:''}</td><td>${H(hm(w.cr))}${w.comp?`<div class="${mu}">−${H(hm(w.comp))} ⏱</div>`:''}</td><td class="${cl(w.diff)}"><b>${H(sg(w.diff))}</b></td><td class="${cl(w.carry)}">${H(sg(w.carry))}</td><td class="${cl(w.after)}"><b>${H(sg(w.after))}</b></td>`}</tr>`).join('');
+const dm2=d=>+d.slice(8)+'/'+(+d.slice(5,7));
+function weeksHtml(id,m,pdf){const s=stat(id,m);if(s.pre)return'';const W=s.weeks,H=pdf?(v=>clean(v)):(v=>v),mu=pdf?'sm':'mu',cl=v=>v<0?'er':v>0?'ok':'';
+ const other=w=>{const o=w.ds.find(d=>!d.startsWith(m));return o?fmt({month:'long'}).format(s2d(o)):''};
+ const rows=W.map(w=>{const st=!w.plan?`<span class="${mu}">—</span>`:w.future?`<span class="${mu}">${X('قادم','Upcoming')}</span>`:w.part?`<span class="${mu}">${X('جارٍ','Running')}</span>`:w.diff>=0?`<span class="ok">✓ ${X('تحقق','Reached')}</span>`:`<span class="er">${X('نقص','Short')}</span>`;
+  return`<tr class="${w.future?'fut':''}${w.shared?' shr':''}"><td><b>${pdf?X('أسبوع ','Week '):''}${iso(w.kw)}</b>${w.act>3600?` <span class="er" title="§3 ArbZG">⚠</span>`:w.act>2880?` <span class="wt" title="§3 ArbZG">⚠</span>`:''}<div class="${mu}">${pdf?H(dshort(w.ds[0]))+'–'+H(dshort(w.ds[6])):iso(dm2(w.ds[0])+'–'+dm2(w.ds[6]))}</div>${w.shared?`<div class="shn">↔ ${X('مشترك مع ','shared with ')}${other(w)}</div>`:''}</td>
+  ${w.future?`<td>${H(hm(w.plan))}</td><td colspan="2">${st}</td><td class="${cl(w.carry)}">${H(sg(w.carry))}</td><td class="${cl(w.after)}">${H(sg(w.after))}</td>`:
+  `<td>${H(hm(w.part?w.R:w.plan))}${w.part?`<div class="${mu}">${X('من ','of ')}${H(hm(w.plan))}</div>`:''}</td><td>${H(hm(w.cr))}${w.comp?`<div class="${mu}">−${H(hm(w.comp))} ⏱</div>`:''}</td><td class="${cl(w.diff)}"><b>${H(sg(w.diff))}</b><div>${st}</div></td><td class="${cl(w.carry)}">${H(sg(w.carry))}</td><td class="${cl(w.after)}"><b>${H(sg(w.after))}</b></td>`}</tr>`}).join('');
  const th=`<tr><th>${X('الأسبوع','Week')}</th><th>${X('المطلوب','Required')}</th><th>${X('المنجز','Credited')}</th><th>${X('فرق الأسبوع','Week ±')}</th><th>${X('المنقول','Carried')}</th><th>${X('الرصيد','Balance')}</th></tr>`;
- const ft=`<tr><td><b>${X('الشهر','Month')}</b></td><td><b>${H(hm(s.req))}</b></td><td><b>${H(hm(s.cr))}</b></td><td class="${cl(s.diff)}"><b>${H(sg(s.diff))}</b></td><td class="${cl(s.before)}">${H(sg(s.before))}</td><td class="${cl(s.after)}"><b>${H(sg(s.after))}</b></td></tr>`;
  const cw=W.find(w=>w.part),need=cw?Math.max(0,cw.plan-cw.R-Math.max(0,cw.after)):0;
- const note=X(`المطلوب أسبوعياً ${r2(reqW(prof(id)))} ساعة (${clean(hm(dayMin(prof(id))))} لكل يوم عمل). تُحسب الأيام التي مضت فقط. فائض كل أسبوع يُضاف إلى الرصيد، ونقص أي أسبوع يُستقطع منه في الأسابيع التالية بشكل تراكمي. الرصيد الموجب = ساعات متراكمة لك، والسالب = ساعات عليك (دَين) يجب تعويضها.`,`Required ${r2(reqW(prof(id)))} h a week (${clean(hm(dayMin(prof(id))))} per workday). Only days that have passed count. Each week's surplus is added to the balance and any shortfall is deducted from it in the following weeks, cumulatively. Positive = hours in your favour, negative = hours you owe.`)+(cw&&need?X(` · المتبقي هذا الأسبوع بعد احتساب الرصيد: ${clean(hm(need))}`,` · Still needed this week after the balance: ${clean(hm(need))}`):'');
- return pdf?`<h3>${X('الأسابيع','Weeks')}</h3><table><thead>${th}</thead><tbody>${rows}</tbody><tfoot>${ft}</tfoot></table><p class="sm">${note}</p>`
-  :`<div class="card"><b>${X('الأسابيع في ','Weeks in ')}${mtitle(m)}</b><div class="tw"><table class="t wk">${th}${rows}${ft}</table></div><p class="mu" style="margin:8px 0 0">${note}</p></div>`}
+ const note=X(`الحساب أسبوعي: المطلوب ${r2(reqW(prof(id)))} ساعة في كل أسبوع (الإثنين–الأحد، ${clean(hm(dayMin(prof(id))))} لكل يوم عمل). الأسبوع المشترك بين شهرين يُحسب أسبوعاً كاملاً مرة واحدة ويظهر في الشهرين. تُحسب الأيام التي مضت فقط. فائض كل أسبوع يُضاف إلى الرصيد، ونقصه يُستقطع منه في الأسابيع التالية بشكل تراكمي. الرصيد الموجب = ساعات متراكمة لك، والسالب = ساعات عليك يجب تعويضها.`,`Weekly calculation: ${r2(reqW(prof(id)))} h required every week (Mon–Sun, ${clean(hm(dayMin(prof(id))))} per workday). A week shared by two months is one complete week, counted once and shown in both months. Only days that have passed count. Each week's surplus is added to the balance, a shortfall is deducted from it in the following weeks, cumulatively. Positive = hours in your favour, negative = hours you owe.`)+(cw&&need?X(` · المتبقي في الأسبوع الحالي بعد احتساب الرصيد: ${clean(hm(need))}`,` · Still needed this week after the balance: ${clean(hm(need))}`):'');
+ return pdf?`<h3>${X('الأسابيع','Weeks')}</h3><table><thead>${th}</thead><tbody>${rows}</tbody></table><p class="sm">${note}</p>`
+  :`<div class="card"><b>${X('الأسابيع في ','Weeks in ')}${mtitle(m)}</b><div class="tw"><table class="t wk">${th}${rows}</table></div><p class="mu" style="margin:8px 0 0">${note}</p></div>`}
 /* ================= UI state ================= */
 let who='',ym=curM(),sub='cal',SIM=null,pick=null;
 const pickable=d=>{const x=dayInfo(who,d);return canEdit(who)&&x.k!=='pre'&&!x.lv};
@@ -188,11 +197,11 @@ function header(){const P=people(),[l,r]=navA();
  ${['cal','rep'].includes(sub)?`<div class="mnav"><button class="nb" data-tm="-1">${l}</button><b>${mtitle(ym)}</b><button class="nb" data-tm="1">${r}</button></div>`:''}`}
 const setupCard=()=>`<div class="card"><b>${X('لم تُضبط بيانات التايم شيت لهذا الشخص بعد','No timesheet profile for this person yet')}</b><p class="mu">${X('أدخل تاريخ التعيين، وشهر بدء الحساب، والرصيد الافتتاحي من الساعات والإجازات.','Enter the hire date, the start month and the opening balances.')}</p>${canEdit(who)?`<button class="p wide" data-sub="set">${ic('⚙️')}${X('ضبط البيانات','Set up')}</button>`:''}</div>`;
 function statCard(id,m){const s=stat(id,m),p=prof(id);if(s.pre)return`<div class="card"><p class="mu" style="margin:0">${kn('pre')} (${p&&p.trackFrom?mtitle(p.trackFrom):'—'})</p></div>`;
- return`<div class="card"><div class="g3"><div class="kpi"><b>${hm(s.cr)}</b><span>${X('الساعات المحتسبة','Credited')}</span></div><div class="kpi"><b>${hm(s.req)}</b><span>${m===curM()?X('المطلوب حتى اليوم','Required so far'):X('المطلوب','Required')}</span></div><div class="kpi"><b class="${s.diff<0?'er':'ok'}">${sg(s.diff)}</b><span>${X('الفرق','Difference')}</span></div></div>
+ return`<div class="card"><div class="g3"><div class="kpi"><b>${hm(s.cr)}</b><span>${X('المنجز (أسابيع الشهر)','Credited (weeks)')}</span></div><div class="kpi"><b>${hm(s.req)}</b><span>${m===curM()?X('المطلوب حتى اليوم','Required so far'):X('المطلوب','Required')}</span></div><div class="kpi"><b class="${s.diff<0?'er':'ok'}">${sg(s.diff)}</b><span>${X('الفرق','Difference')}</span></div></div>
  <div class="box bal ${s.after<0?'er':'ok'}"><span>${m===curM()?X('رصيد ساعاتي الآن','My hours balance now'):X('الرصيد في نهاية الشهر','Balance at month end')}</span><b>${sg(s.after)}</b><span>${s.after<0?X('ساعات عليّ (دَين) يجب تعويضها','hours I owe – to be made up'):X('ساعات متراكمة لي','hours in my favour')}</span></div>
- ${s.full&&s.full!==s.req?`<div class="kv"><span>${X('مطلوب الشهر كاملاً','Full-month requirement')}</span><b>${hm(s.full)}</b></div>`:''}
+ ${s.full&&s.full!==s.req?`<div class="kv"><span>${X('مطلوب أسابيع الشهر كاملة','Full requirement of these weeks')}</span><b>${hm(s.full)}</b></div>`:''}
  ${s.cov?`<div class="kv"><span>${X('عُوِّض من الساعات المتراكمة','Covered from overtime')}</span><b class="wt">${hm(s.cov)}</b></div>`:''}${s.lost?`<div class="kv"><span>${X('خُصم بسبب أيام غير مغطاة','Lost to uncovered days')}</span><b class="er">${hm(-s.lost)}</b></div>`:''}
- <div class="kv"><span>${X('الرصيد المنقول من قبل','Balance carried in')}</span><b class="${s.before<0?'er':'ok'}">${sg(s.before)}</b></div>${s.comp?`<div class="kv"><span>${X('إجازة تعويضية في هذا الشهر','Comp. leave this month')}</span><b class="wt">${hm(-s.comp)}</b></div>`:''}<div class="kv"><span>${X('الرصيد بعد الشهر','Balance after month')}</span><b class="${s.after<0?'er':'ok'}">${sg(s.after)}</b></div>
+ <div class="kv"><span>${X('الرصيد المنقول (قبل أول أسبوع)','Carried in (before first week)')}</span><b class="${s.before<0?'er':'ok'}">${sg(s.before)}</b></div>${s.comp?`<div class="kv"><span>${X('إجازة تعويضية في هذا الشهر','Comp. leave this month')}</span><b class="wt">${hm(-s.comp)}</b></div>`:''}<div class="kv"><span>${X('الرصيد بعد الشهر','Balance after month')}</span><b class="${s.after<0?'er':'ok'}">${sg(s.after)}</b></div>
  <div class="kv"><span>${X('الإجازة السنوية المتبقية','Annual leave left')}</span><b>${iso(alLeft(id))} ${X('يوم','d')}</b></div><div class="kv"><span>${X('المرضية هذه السنة','Sick days this year')}</span><b>${sickUsed(id)}${p.sickMax?' / '+p.sickMax:''}</b></div>
  <div class="mu" style="margin-top:6px">${Object.keys(s.n).filter(k=>s.n[k]).map(k=>kn(k)+' '+s.n[k]).join(' · ')}</div></div>`}
 function vCal(){if(!prof(who))return setupCard();
@@ -320,7 +329,7 @@ function tsDraw(){const v=document.getElementById('tsx');if(!v)return;const st=v
  if(!TS){v.innerHTML=`<div class="tbar">${ic('⏱','lg2')}<b class="ttl" style="flex:1">${X('التايم شيت','Timesheet')}</b><button id="tsClose" class="ib">✕</button></div><div class="card">${tsErr?`<p class="er">${esc(tsErr)}</p><button class="p wide" id="tsRetry">${X('إعادة المحاولة','Try again')}</button>`:`<p class="mu">${X('جارٍ التحميل…','Loading…')}</p>`}</div>`;
   v.querySelector('#tsClose').onclick=closeTS;const rt=v.querySelector('#tsRetry');if(rt)rt.onclick=()=>{tsErr='';tsDraw();tsLoad(true).then(tsDraw,tsDraw)};return}
  if(!people().some(m=>m.email===who))who=me;
- v.innerHTML=header()+`<div id="tsBody">${{cal:vCal,lv:vLv,rep:vRep,sim:vSim,set:vSet}[sub]()}</div><p class="mu" style="text-align:center">AM_Timesheet.json · v46</p>`;
+ v.innerHTML=header()+`<div id="tsBody">${{cal:vCal,lv:vLv,rep:vRep,sim:vSim,set:vSet}[sub]()}</div><p class="mu" style="text-align:center">AM_Timesheet.json · v47</p>`;
  v.scrollTop=st;bindTS()}
 function bindTS(){const v=document.getElementById('tsx'),q=s=>v.querySelector(s),on=(s,f)=>{const e=q(s);if(e)e.onclick=f};
  on('#tsClose',closeTS);on('#tsRs',()=>{toast(X('جارٍ التحديث…','Refreshing…'));tsLoad(true).then(tsDraw,tsDraw)});
@@ -352,13 +361,13 @@ function openTS(sub0){if(!F||!me)return;who=who||me;if(sub0)sub=sub0;let v=docum
  tsLoad(true).then(()=>{if(!TS.people[me]&&!adm())sub='set';tsDraw()},()=>tsDraw())}
 function closeTS(){const v=document.getElementById('tsx');if(v)v.remove();markTab(false);if(typeof render==='function')render()}
 window.afsTimesheet=openTS;
-window.afsTsTest={get TS(){return TS},set TS(x){TS=tsNorm(x);tsVER++},stat,dayInfo,bankAt,bankNow,alLeft,allocate,simulate,hols,monthStat,sickUsed};
+window.afsTsTest={get TS(){return TS},set TS(x){TS=tsNorm(x);tsVER++},stat,dayInfo,bankAt,bankNow,alLeft,allocate,simulate,hols,monthStat,sickUsed,weekStat,balBefore};
 /* ================= AFS Family hooks ================= */
 const tsOn=()=>!!(F&&typeof mem==='function'&&mem()&&!mem().tsOff);
 let tsTried=false;
 /* home banner with quick "register today" */
 function banner(){const T=today();let line1=X('اضغط لفتح التايم شيت','Tap to open the timesheet'),line2='',quick='';
- if(TS&&prof(me)){const s=stat(me,curM()),x=dayInfo(me,T),a=attAt(me,T);line1=X('هذا الشهر ','This month ')+clean(hm(s.cr))+' / '+clean(hm(s.req));line2=(bankNow(me)<0?X('عليّ ','I owe '):X('رصيدي ','My balance '))+clean(sg(bankNow(me)))+' · '+X('السنوية ','Annual ')+alLeft(me);
+ if(TS&&prof(me)){const s=stat(me,curM()),x=dayInfo(me,T),a=attAt(me,T);const wk=weekStat(me,wkOf(T));line1=X('هذا الأسبوع ','This week ')+clean(hm(wk.cr))+' / '+clean(hm(wk.plan));line2=(bankNow(me)<0?X('عليّ ','I owe '):X('رصيدي ','My balance '))+clean(sg(bankNow(me)))+' · '+X('السنوية ','Annual ')+alLeft(me);
   const st=a?X('اليوم مسجّل: ','Today logged: ')+a.s+'–'+a.e+' ('+clean(hm(x.min))+')':x.lv?X('اليوم: ','Today: ')+kn(x.k):x.k==='pre'?'':(x.k==='hol'?X('اليوم عطلة رسمية','Today is a public holiday'):x.k==='we'?X('اليوم عطلة نهاية الأسبوع','Today is the weekend'):X('اليوم غير مسجّل بعد','Today not logged yet'));
   if(x.k!=='pre'&&!x.lv)quick=`<div class="tsq"><span>${st}</span><div class="tsqb">${a?'':`<button type="button" data-tsquick>✓ ${X('تسجيل اليوم','Log today')} ${C().start}–${C().end}</button>`}<button type="button" data-tsday>${a?X('تعديل','Edit'):X('وقت آخر','Other time')}</button></div></div>`;else if(st)quick=`<div class="tsq"><span>${st}</span></div>`}
  else if(TS)line2=X('ابدأ بضبط بياناتك','Start by setting up your data');
@@ -423,10 +432,10 @@ const css=document.createElement('style');css.textContent=`
 .tsw button:disabled{opacity:.45}
 .tsw .box.bal{display:flex;flex-direction:column;align-items:center;gap:2px;text-align:center;padding:12px}.tsw .box.bal b{font-size:26px;line-height:1.2}.tsw .box.bal span{font-size:12.5px;font-weight:600}
 .tsw .box.bal.ok{background:color-mix(in srgb,var(--ok) 12%,var(--card))}.tsw .box.bal.er{background:color-mix(in srgb,var(--er) 11%,var(--card))}
-.tsw table.wk tr.fut td{color:var(--mu)}
+.tsw table.wk tr.fut td{color:var(--mu)}.tsw table.wk .shn{font-size:10px;color:var(--pr);font-weight:700;white-space:normal}.tsw table.wk tr.shr td{background:color-mix(in srgb,var(--pr) 6%,transparent)}.tsw table.wk td div{font-size:10.5px}
 .tsw .d{position:relative}.tsw .d.lx::after{content:'';position:absolute;top:3px;inset-inline-end:3px;width:7px;height:7px;border-radius:50%;background:var(--er)}
 .tsw .box.lw{font-size:12.5px;font-weight:400;margin:6px 0;padding:8px 10px}.tsw .box.lw.er{background:color-mix(in srgb,var(--er) 10%,var(--card))}.tsw .box.lw.wt{background:color-mix(in srgb,var(--wt) 12%,var(--card))}
-.tsw table.wk{font-size:11.5px;table-layout:fixed}.tsw table.wk th,.tsw table.wk td{padding:6px 1px;white-space:nowrap;overflow:hidden;text-overflow:clip}.tsw table.wk th{font-size:10.5px}.tsw table.wk td:first-child,.tsw table.wk th:first-child{width:15%}.tsw table.wk tr:last-child td{border-top:2px solid var(--bd);border-bottom:0}.tsw table.wk .mu{font-size:10.5px}
+.tsw table.wk{font-size:11.5px;table-layout:fixed}.tsw table.wk th,.tsw table.wk td{padding:6px 1px;white-space:nowrap;overflow:hidden;text-overflow:clip}.tsw table.wk th{font-size:10.5px}.tsw table.wk td:first-child,.tsw table.wk th:first-child{width:21%}.tsw table.wk tr:last-child td{border-top:2px solid var(--bd);border-bottom:0}.tsw table.wk .mu{font-size:10.5px}
 .tsw .dI{position:relative;display:flex;align-items:center}.tsw .dI>.ic{position:absolute;inset-inline-start:12px;pointer-events:none;width:20px;height:20px;font-size:17px}
 .tsw .dI input{width:100%;height:46px;min-height:46px;margin:0;padding:0 12px;padding-inline-start:42px;direction:ltr;text-align:start;-webkit-appearance:none;appearance:none;display:flex;align-items:center;line-height:46px;box-sizing:border-box;background:var(--card)}
 .tsw[dir=rtl] .dI input{text-align:right}.tsw .dI input::-webkit-date-and-time-value{text-align:inherit;margin:0}.tsw .dI input::-webkit-calendar-picker-indicator{opacity:0;position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;cursor:pointer}

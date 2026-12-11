@@ -1,4 +1,4 @@
-/* AFS Family v46 – Shopping add-on
+/* AFS Family v47 – Shopping add-on
    v41: safe saving (no lost price edits), purchase history tiles, monthly PDF report
    1) price parsing: 3.4 / 3,4 / ٣٫٤ → 3.4  (25,000 and 1.250.000 → thousands)
    2) purchases grouped per day with day totals
@@ -10,7 +10,7 @@
    (new optional fields: todo.de, AM_Shopping.json → cat). */
 if(!window.__afsShopPlus){window.__afsShopPlus=1;
 SEC.shop.includes('cat')||SEC.shop.push('cat');
-try{document.querySelector('meta[name=app-version]').setAttribute('content','v46')}catch(_){}
+try{document.querySelector('meta[name=app-version]').setAttribute('content','v47')}catch(_){}
 
 
 /* ---------- v41: safe saving ---------- */
@@ -200,12 +200,12 @@ bindTodo=function(){document.querySelectorAll('[data-clr]').forEach(b=>b.onclick
 /* ---------- settings: restart + currency by location ---------- */
 const hardRestart=async()=>{toast(LT('جارٍ إعادة التشغيل والتحديث…','Restarting and updating…'));try{const r=navigator.serviceWorker&&await navigator.serviceWorker.getRegistration();if(r){await r.update().catch(()=>{});if(r.waiting)r.waiting.postMessage('skip')}const k=await caches.keys();await Promise.all(k.map(x=>caches.delete(x)))}catch(_){}setTimeout(()=>location.reload(),400)};
 window.afsRestart=hardRestart;
-const extraSet=()=>{const m=curMode(),lc=locCountry();return`<div class="card"><b>${LT('إعادة التشغيل والتحديث','Restart & update')}</b><p class="mu">${LT('يغلق التطبيق ويعيد فتحه بآخر نسخة منشورة (يمسح النسخة المخزنة على الجهاز فقط).','Closes and reopens the app with the latest published version (clears only the cached copy on this device).')}</p><button class="p" id="hardRs" style="width:100%">⟳ ${LT('إعادة التشغيل والتحديث','Restart & update')}</button><p class="mu" style="margin:6px 0 0">v46</p></div>
+const extraSet=()=>{const m=curMode(),lc=locCountry();return`<div class="card"><b>${LT('إعادة التشغيل والتحديث','Restart & update')}</b><p class="mu">${LT('يغلق التطبيق ويعيد فتحه بآخر نسخة منشورة (يمسح النسخة المخزنة على الجهاز فقط).','Closes and reopens the app with the latest published version (clears only the cached copy on this device).')}</p><button class="p" id="hardRs" style="width:100%">⟳ ${LT('إعادة التشغيل والتحديث','Restart & update')}</button><p class="mu" style="margin:6px 0 0">v47</p></div>
  <div class="card"><b>${LT('العملة حسب الموقع','Currency by location')}</b><p class="mu">${LT('الموقع','Location')}: <b translate="no">${esc(cName(lc.c))}</b> (${lc.src==='gps'?'GPS':LT('المنطقة الزمنية','time zone')}) → ${LT('العملة','currency')} <b translate="no">${esc(locCur())}</b></p>
  <div class="seg2"><button data-cmode="auto" class="${m==='auto'?'on':''}">${LT('تلقائي','Automatic')}</button><button data-cmode="manual" class="${m==='manual'?'on':''}">${LT('يدوي','Manual')}</button></div>${m==='manual'?curSel2('cmv',localStorage.afsCurManual||DEFC()):`<button id="locNow" style="width:100%">📍 ${LT('تحديد الموقع الآن','Detect location now')}</button>`}
  <p class="mu">${LT('ألمانيا ← يورو، العراق ← دينار عراقي. تبقى العملة قابلة للتغيير في كل غرض. هذا الإعداد خاص بهذا الجهاز.','Germany → EUR, Iraq → IQD. You can still change it per item. This setting is per device.')}</p></div>`};
 const _settings=settings;settings=function(){const h=_settings(),i=h.indexOf('<div class="card"><b>اللغة</b>');return i>=0?h.slice(0,i)+extraSet()+h.slice(i):extraSet()+h};
 const _bindSet=bindSet;bindSet=function(){_bindSet();const r=$('#hardRs');if(r)r.onclick=hardRestart;document.querySelectorAll('[data-cmode]').forEach(b=>b.onclick=()=>{localStorage.afsCurMode=b.dataset.cmode;if(b.dataset.cmode==='auto'){lastLoc=0;autoLoc()}render()});
  const mv=$('#cmv');if(mv)mv.onchange=e=>{localStorage.afsCurManual=e.target.value;render()};const ln=$('#locNow');if(ln)ln.onclick=async()=>{ln.disabled=true;ln.textContent='…';const c=await detectLoc();toast(c?LT('الموقع: ','Location: ')+cName(c.toUpperCase())+' → '+locCur():LT('تعذر تحديد الموقع، تُستخدم المنطقة الزمنية.','Could not get the location; using the time zone.'));render()}};
-try{if(typeof weatherHtml==='function'){const _weatherHtml=weatherHtml;weatherHtml=function(){return String(_weatherHtml.apply(this,arguments)).replace('· v39','· v46')}}}catch(_){}
+try{if(typeof weatherHtml==='function'){const _weatherHtml=weatherHtml;weatherHtml=function(){return String(_weatherHtml.apply(this,arguments)).replace('· v39','· v47')}}}catch(_){}
 }
