@@ -1,8 +1,9 @@
-const C='afs-family-v41',F=['./','index.html','manifest.json','icon-192.png','icon-512.png','shop-plus.js'];
-const ADDON='<script src="shop-plus.js"></script>';
-/* adds the v41 shopping add-on to index.html if the line is missing */
-async function inject(r){if(!r)return r;const ct=r.headers.get('content-type')||'';if(!/html/.test(ct))return r;const t=await r.text();
- return new Response(t.includes('shop-plus.js')?t:t.replace(/<\/body>/i,ADDON+'\n</body>'),{status:r.status,statusText:r.statusText,headers:(()=>{const h=new Headers(r.headers);h.delete('content-length');h.delete('content-encoding');h.set('Content-Type','text/html; charset=utf-8');return h})()})}
+const C='afs-family-v42',F=['./','index.html','manifest.json','icon-192.png','icon-512.png','shop-plus.js','ts-plus.js'];
+/* adds the add-ons (shopping v42 + timesheet) to index.html if their lines are missing */
+const ADD=['shop-plus.js','ts-plus.js'];
+async function inject(r){if(!r)return r;const ct=r.headers.get('content-type')||'';if(!/html/.test(ct))return r;let t=await r.text();
+ const miss=ADD.filter(s=>!t.includes(s)).map(s=>'<script src="'+s+'"></script>').join('\n');if(miss)t=t.replace(/<\/body>/i,miss+'\n</body>');
+ return new Response(t,{status:r.status,statusText:r.statusText,headers:(()=>{const h=new Headers(r.headers);h.delete('content-length');h.delete('content-encoding');h.set('Content-Type','text/html; charset=utf-8');return h})()})}
 self.addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>Promise.all(F.map(u=>c.add(u).catch(()=>{})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
 self.addEventListener('message',e=>{if(e.data==='skip')self.skipWaiting()});
