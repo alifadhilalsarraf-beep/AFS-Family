@@ -1,11 +1,11 @@
-/* AFS Family v57 – Receipt scanner add-on (receipt-plus.js)
+/* AFS Family v58 – Receipt scanner add-on (receipt-plus.js)
    Shopping → «🧾 مسح وصل»: photo of a German supermarket receipt (ALDI, Lidl, REWE, EDEKA, dm, Rossmann, Netto,
    Penny, Kaufland …) → OCR → items, quantities, prices, date and total → review → saved as bought items.
    OCR: Google Drive's own OCR (same Google sign-in, nothing to install); fallback: Tesseract.js (German) in the browser.
    Learns: when you rename an item (e.g. «صدر دجاج» for «Hähn. Brustf. XXL») it is remembered in the price list,
    so the next receipt from any branch maps it automatically. Open shopping requests with the same item are marked bought. */
 (()=>{'use strict';if(window.__afsRcpt)return;window.__afsRcpt=1;
-try{document.querySelector('meta[name=app-version]').setAttribute('content','v57')}catch(_){}
+try{document.querySelector('meta[name=app-version]').setAttribute('content','v58')}catch(_){}
 const X=(a,e)=>LT(a,e);
 /* ---------- parsing ---------- */
 const STORES=[['ALDI',/\bALDI\b/i],['LIDL',/\bLIDL\b/i],['REWE',/\bREWE\b/i],['EDEKA',/\bEDEKA\b/i],['dm',/\bdm[\s-]*drogerie|\bdm\.de\b|^\s*dm\s*$/im],['Rossmann',/ROSSMANN/i],['Netto',/\bNETTO\b/i],['Penny',/\bPENNY\b/i],['Kaufland',/KAUFLAND/i],['Norma',/\bNORMA\b/i],['Real',/\breal,?-?\s*(markt)?\b/i],['Müller',/\bM[UÜ]LLER\b/i],['Globus',/\bGLOBUS\b/i]];
@@ -259,6 +259,11 @@ try{const _todo=todo;todo=function(){let h;
 try{const _bt=bindTodo;bindTodo=function(){const r=_bt.apply(this,arguments);const b=document.getElementById('rcpt');if(b)b.onclick=scanReceipt;
   bindHist();return r}}catch(_){}
 try{if(typeof EN==='object'){EN['مسح وصل']='Scan receipt'}}catch(_){}
+/* ---------- one visible version for the whole app (shop-plus.js still prints its own «v52») ---------- */
+const APPV='v58';window.AFS_VERSION=APPV;
+try{if(typeof weatherHtml==='function'){const _w=weatherHtml;weatherHtml=function(){return String(_w.apply(this,arguments)).replace(/· v\d+/,'· '+APPV)}}}catch(_){}
+try{if(typeof settings==='function'){const _s=settings;settings=function(){const h=String(_s.apply(this,arguments));return h.replace('<p class="mu" style="margin:6px 0 0">v52</p>',`<p class="mu" style="margin:6px 0 0" id="verInfo">${APPV}</p>`)}}}catch(_){}
+try{if(typeof bindSet==='function'){const _b=bindSet;bindSet=function(){const r=_b.apply(this,arguments);const el=document.getElementById('verInfo');if(el&&window.caches)caches.keys().then(k=>{const c=k.find(x=>/^afs-family-/.test(x));el.textContent=`${APPV} · ${X('النسخة المخزنة','cached')}: ${c?c.replace('afs-family-',''):'—'}`}).catch(()=>{});return r}}}catch(_){}
 if(!document.getElementById('rcCss3')){const st=document.createElement('style');st.id='rcCss3';st.textContent=`
 .invM{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:14px 0 6px;padding:8px 2px;border-bottom:2px solid var(--pr)}.invM>div{display:flex;flex-direction:column;gap:2px}.invM b{font-size:15px}.invRep{padding:4px 10px;font-size:12px;margin-top:4px}
 .invSum{display:flex;gap:8px;margin:4px 0 10px}.invSum>div{flex:1;display:flex;flex-direction:column;gap:3px;background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:10px 12px}.invSum>div:last-child{flex:0 0 90px;text-align:center}.invSum b{font-size:18px}

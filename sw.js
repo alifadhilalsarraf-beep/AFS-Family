@@ -1,4 +1,4 @@
-const C='afs-family-v57',F=['./','index.html','manifest.json','icon-192.png','icon-512.png','shop-plus.js','ts-plus.js','receipt-plus.js'];
+const C='afs-family-v58',F=['./','index.html','manifest.json','icon-192.png','icon-512.png','shop-plus.js','ts-plus.js','receipt-plus.js'];
 /* adds the add-ons (shopping + timesheet + receipt scanner) to index.html if their lines are missing */
 const ADD=['shop-plus.js','ts-plus.js','receipt-plus.js'];
 async function inject(r){if(!r)return r;const ct=r.headers.get('content-type')||'';if(!/html/.test(ct))return r;let t=await r.text();
