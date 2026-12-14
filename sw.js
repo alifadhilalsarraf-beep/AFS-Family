@@ -1,6 +1,6 @@
-const C='afs-family-v52',F=['./','index.html','manifest.json','icon-192.png','icon-512.png','shop-plus.js','ts-plus.js'];
-/* adds the add-ons (shopping + timesheet) to index.html if their lines are missing */
-const ADD=['shop-plus.js','ts-plus.js'];
+const C='afs-family-v53',F=['./','index.html','manifest.json','icon-192.png','icon-512.png','shop-plus.js','ts-plus.js','receipt-plus.js'];
+/* adds the add-ons (shopping + timesheet + receipt scanner) to index.html if their lines are missing */
+const ADD=['shop-plus.js','ts-plus.js','receipt-plus.js'];
 async function inject(r){if(!r)return r;const ct=r.headers.get('content-type')||'';if(!/html/.test(ct))return r;let t=await r.text();
  const miss=ADD.filter(s=>!t.includes(s)).map(s=>'<script src="'+s+'"></script>').join('\n');if(miss)t=t.replace(/<\/body>/i,miss+'\n</body>');
  return new Response(t,{status:r.status,statusText:r.statusText,headers:(()=>{const h=new Headers(r.headers);h.delete('content-length');h.delete('content-encoding');h.set('Content-Type','text/html; charset=utf-8');return h})()})}
