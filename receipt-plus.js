@@ -1,24 +1,24 @@
-/* AFS Family v53 – Receipt scanner add-on (receipt-plus.js)
+/* AFS Family v54 – Receipt scanner add-on (receipt-plus.js)
    Shopping → «🧾 مسح وصل»: photo of a German supermarket receipt (ALDI, Lidl, REWE, EDEKA, dm, Rossmann, Netto,
    Penny, Kaufland …) → OCR → items, quantities, prices, date and total → review → saved as bought items.
    OCR: Google Drive's own OCR (same Google sign-in, nothing to install); fallback: Tesseract.js (German) in the browser.
    Learns: when you rename an item (e.g. «صدر دجاج» for «Hähn. Brustf. XXL») it is remembered in the price list,
    so the next receipt from any branch maps it automatically. Open shopping requests with the same item are marked bought. */
 (()=>{'use strict';if(window.__afsRcpt)return;window.__afsRcpt=1;
-try{document.querySelector('meta[name=app-version]').setAttribute('content','v53')}catch(_){}
+try{document.querySelector('meta[name=app-version]').setAttribute('content','v54')}catch(_){}
 const X=(a,e)=>LT(a,e);
 /* ---------- parsing ---------- */
 const STORES=[['ALDI',/\bALDI\b/i],['LIDL',/\bLIDL\b/i],['REWE',/\bREWE\b/i],['EDEKA',/\bEDEKA\b/i],['dm',/\bdm[\s-]*drogerie|\bdm\.de\b|^\s*dm\s*$/im],['Rossmann',/ROSSMANN/i],['Netto',/\bNETTO\b/i],['Penny',/\bPENNY\b/i],['Kaufland',/KAUFLAND/i],['Norma',/\bNORMA\b/i],['Real',/\breal,?-?\s*(markt)?\b/i],['Müller',/\bM[UÜ]LLER\b/i],['Globus',/\bGLOBUS\b/i]];
 const fixNum=s=>String(s).replace(/(\d)\s*[,.]\s*(\d{2})(?![\d.])/g,'$1,$2');
 const pnum=s=>{const m=String(s).replace(/\s/g,'').match(/^(-?)(\d{1,4}),(\d{2})$/);return m?(m[1]?-1:1)*Math.round(+m[2]*100+ +m[3])/100:NaN};
-const STOP=/^(summe|sum|zuzahlen|zahlbetrag|gesamt|gesamtsumme|total|betrag|kundenbeleg|bezahlung|bar|gegeben|rückgeld|ruckgeld|visa|mastercard|girocard|ec-?karte|kartenzahlung|mwst|netto|brutto|steuer|ust|posten|anzahlartikel)/;
+const STOP=/^(aldipreis|lidlpreis|\d+artikel|summe|sum|zuzahlen|zahlbetrag|gesamt|gesamtsumme|total|betrag|kundenbeleg|bezahlung|bar|gegeben|rückgeld|ruckgeld|visa|mastercard|girocard|ec-?karte|kartenzahlung|mwst|netto|brutto|steuer|ust|posten|anzahlartikel)/;
 const SKIP=/^(eur|euro|€|preisineur|uid|tel|www|filiale|kasse|bon|datum|uhrzeit|vielen|danke|öffnungszeiten|offnungszeiten|mo-|str\.)/;
 const key=l=>l.toLowerCase().replace(/[\s.:*_-]/g,'');
 function parseReceipt(text){
  const raw=String(text||'').replace(/\r/g,'').split('\n').map(l=>fixNum(l).replace(/\s+/g,' ').trim()).filter(Boolean);
  const all=raw.join('\n'),store=(STORES.find(([,r])=>r.test(all))||[''])[0];
  let date='',time='';{const d=String(text||'').match(/\b(\d{2})\.(\d{2})\.(\d{4}|\d{2})\b/);if(d)date=(d[3].length===2?'20'+d[3]:d[3])+'-'+d[2]+'-'+d[1];const t=all.match(/\b([01]\d|2[0-3]):([0-5]\d)\b/);if(t)time=t[1]+':'+t[2]}
- let total=NaN;for(const l of raw){const k=key(l);if(/^(summe|sum|zuzahlen|zahlbetrag|gesamt|total|betrag)/.test(k)){const m=l.match(/(-?\d{1,4},\d{2})(?!.*\d,\d{2})/);if(m){total=pnum(m[1]);break}}}
+ let total=NaN;for(const l of raw){const k=key(l);if(/^(aldipreis|summe|sum|zuzahlen|zahlbetrag|gesamt|total|betrag)/.test(k)){const m=l.match(/(-?\d{1,4},\d{2})(?!.*\d,\d{2})/);if(m){total=pnum(m[1]);break}}}
  /* item region: after the header (line "EUR" or the address with a postcode) until the first sum/payment line */
  let s=0;for(let i=0;i<Math.min(raw.length,14);i++){const k=key(raw[i]);if(k==='eur'||k==='preisineur'){s=i+1;break}if(/\b\d{5}\s+\p{L}/u.test(raw[i]))s=i+1}
  let e=raw.length;for(let i=s;i<raw.length;i++){if(STOP.test(key(raw[i]))){e=i;break}}
@@ -27,7 +27,7 @@ function parseReceipt(text){
  for(const l of R){const k=key(l);if(!k||SKIP.test(k))continue;
   const q=l.match(qtyRx);if(q){const last=items[items.length-1];if(last)last.q=+q[1];continue}
   if(kgRx.test(l))continue;
-  const m=l.match(itemRx);if(m){items.push({ocr:m[1].replace(/^\d{3,8}\s+/,'').trim(),p:pnum(m[2]),q:1});continue}
+  const m=l.match(itemRx);if(m){const pv=pnum(m[2]),run=items.reduce((t,x)=>t+x.p,0);if(items.length>1&&Math.abs(pv-run)<0.005){if(isNaN(total))total=pv;break}items.push({ocr:m[1].replace(/^\d{3,8}\s+/,'').trim(),p:pnum(m[2]),q:1});continue}
   const po=l.match(priceOnly);if(po){prices.push(pnum(po[1]));continue}
   if(/\p{L}{2}/u.test(l))names.push(l.replace(/^\d{3,8}\s+/,'').trim())}
  /* columns read separately (names first, prices later): pair them in order */
